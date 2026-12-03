@@ -1,0 +1,19 @@
+{
+  "name": "photo-studio",
+  "productName": "Photo Studio",
+  "version": "1.3.0",
+  "description": "Local-first desktop visual asset manager for Disney IP, Shoe Design, and custom folders",
+  "main": "main/main.js",
+  "scripts": {
+    "dev": "electron .",
+    "test": "node test/e2e.cjs",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "dependencies": {
+    "chokidar": "^4.0.3"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  }
+}

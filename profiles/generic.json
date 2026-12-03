@@ -1,0 +1,22 @@
+{
+  "id": "generic",
+  "name": "通用素材库",
+  "badge": "LIB",
+  "dataDir": ".photo-studio",
+  "fileTypes": ["png","jpg","jpeg","webp","gif","bmp","tif","tiff","psd","ai","eps","pdf"],
+  "sourceLabel": "文件夹",
+  "sourceRename": {},
+  "primaryFacet": {
+    "key": "分类",
+    "label": "分类标签",
+    "fixedOrder": false
+  },
+  "systemCode": null,
+  "dimensions": ["风格","用途","材质"],
+  "filterLogic": "sameDimOR_crossDimAND",
+  "rating": true,
+  "quickTagMode": false,
+  "allowDelete": true,
+  "importNaming": "original",
+  "aliasesFile": ""
+}

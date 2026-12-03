@@ -1,0 +1,25 @@
+appId: com.local.photostudio
+productName: Photo Studio
+directories:
+  output: dist
+files:
+  - "main/**"
+  - "renderer/**"
+  - "profiles/**"
+  - "mcp-server.cjs"
+  - "build/icon.ico"
+  - "build/icon.png"
+  - "package.json"
+win:
+  icon: build/icon.ico
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Photo Studio
+portable:
+  artifactName: PhotoStudio-Portable-${version}.exe

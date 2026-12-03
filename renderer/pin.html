@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>置顶参考浮窗</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Microsoft YaHei UI",system-ui,sans-serif;user-select:none}
+body.bg-light{background:#ffffff}
+body.bg-dark{background:#181a20}
+.stage{position:fixed;inset:0;display:grid;place-items:center;overflow:hidden;-webkit-app-region:drag}
+img{width:100%;height:100%;object-fit:contain;transform-origin:center;transition:transform .06s linear;pointer-events:none}
+.bar{position:fixed;top:6px;left:50%;transform:translateX(-50%);height:28px;display:flex;align-items:center;gap:4px;padding:0 6px;border-radius:999px;background:rgba(16,18,24,.78);backdrop-filter:blur(8px);-webkit-app-region:no-drag;opacity:0;transition:opacity .16s;z-index:10;color:#fff;font-size:11px;white-space:nowrap}
+body:hover .bar{opacity:1}
+.bar button{border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:999px;padding:2px 8px;cursor:pointer;font-size:11px}
+.bar button:hover{background:rgba(255,255,255,.28)}
+/* 四边 + 四角可拖拽调大小热区（无边框透明窗口专用） */
+.rh{position:fixed;z-index:9;-webkit-app-region:no-drag}
+.rh.n{top:0;left:10px;right:10px;height:7px;cursor:ns-resize}
+.rh.s{bottom:0;left:10px;right:10px;height:7px;cursor:ns-resize}
+.rh.w{left:0;top:10px;bottom:10px;width:7px;cursor:ew-resize}
+.rh.e{right:0;top:10px;bottom:10px;width:7px;cursor:ew-resize}
+.rh.nw{top:0;left:0;width:12px;height:12px;cursor:nwse-resize}
+.rh.ne{top:0;right:0;width:12px;height:12px;cursor:nesw-resize}
+.rh.sw{bottom:0;left:0;width:12px;height:12px;cursor:nesw-resize}
+.rh.se{bottom:0;right:0;width:16px;height:16px;cursor:nwse-resize}
+.rh.se::after{content:'';position:absolute;right:4px;bottom:4px;width:8px;height:8px;border-right:2px solid rgba(67,142,196,.85);border-bottom:2px solid rgba(67,142,196,.85);border-radius:0 0 2px 0;opacity:0;transition:opacity .15s}
+body:hover .rh.se::after{opacity:1}
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="bg" title="切换透明 / 白底 / 黑底">透明</button>
+  <button id="op" title="切换透明度">100%</button>
+  <button id="reset" title="重置缩放">1:1</button>
+  <button id="close" title="关闭 (Esc)">✕</button>
+</div>
+<div class="stage"><img id="img" alt=""></div>
+<div class="rh n" data-d="n"></div><div class="rh s" data-d="s"></div>
+<div class="rh w" data-d="w"></div><div class="rh e" data-d="e"></div>
+<div class="rh nw" data-d="nw"></div><div class="rh ne" data-d="ne"></div>
+<div class="rh sw" data-d="sw"></div><div class="rh se" data-d="se"></div>
+<script>
+const p = new URLSearchParams(location.search);
+document.getElementById('img').src = p.get('src') || '';
+let s = 1, bg = 0, op = 0;
+const bgs = ['', 'bg-light', 'bg-dark'], bgNames = ['透明', '白底', '黑底'];
+const ops = [1, .75, .45], opNames = ['100%', '75%', '45%'];
+const apply = () => { document.getElementById('img').style.transform = `scale(${s})`; };
+window.addEventListener('wheel', e => { e.preventDefault(); s = Math.max(.3, Math.min(6, s * (e.deltaY < 0 ? 1.12 : .89))); apply(); }, { passive: false });
+document.getElementById('reset').onclick = () => { s = 1; apply(); };
+document.getElementById('bg').onclick = () => { bg = (bg + 1) % 3; document.body.className = bgs[bg]; document.getElementById('bg').textContent = bgNames[bg]; };
+document.getElementById('op').onclick = () => { op = (op + 1) % 3; document.body.style.opacity = ops[op]; document.getElementById('op').textContent = opNames[op]; };
+document.getElementById('close').onclick = () => window.close();
+document.addEventListener('keydown', e => { if (e.key === 'Escape') window.close(); if (e.key === '0') { s = 1; apply(); } });
+
+// 四边/四角拖拽调整窗口大小
+let rState = null;
+document.querySelectorAll('.rh').forEach(h => {
+  h.addEventListener('mousedown', async e => {
+    e.preventDefault();
+    const b = await window.pinApi.getBounds();
+    if (!b) return;
+    rState = { d: h.dataset.d, sx: e.screenX, sy: e.screenY, b };
+  });
+});
+window.addEventListener('mousemove', e => {
+  if (!rState) return;
+  const dx = e.screenX - rState.sx, dy = e.screenY - rState.sy, { d, b } = rState;
+  let { x, y, width, height } = b;
+  if (d.includes('e')) width = Math.max(140, b.width + dx);
+  if (d.includes('s')) height = Math.max(140, b.height + dy);
+  if (d.includes('w')) { const nw = Math.max(140, b.width - dx); x = b.x + (b.width - nw); width = nw; }
+  if (d.includes('n')) { const nh = Math.max(140, b.height - dy); y = b.y + (b.height - nh); height = nh; }
+  window.pinApi.setBounds({ x, y, width, height });
+});
+window.addEventListener('mouseup', () => { rState = null; });
+</script>
+</body>
+</html>

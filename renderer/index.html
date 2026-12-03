@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Studio</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app" id="app">
+  <!-- 左侧导航栏（Obsidian 式库切换器 + Sooty 分组导航） -->
+  <aside class="side" id="sidebar" aria-label="导航与筛选">
+    <div class="side-top drag-region">
+      <div class="side-acts no-drag">
+        <button id="toggleSide" class="ibtn" title="折叠侧栏 (Ctrl+\)" aria-label="折叠侧栏">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+        </button>
+        <button id="refresh" class="ibtn" title="重新扫描素材" aria-label="刷新素材">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/></svg>
+        </button>
+        <button id="theme" class="ibtn" title="切换亮 / 暗模式" aria-label="切换亮暗模式">
+          <svg viewBox="0 0 24 24"><path d="M21 13.2A8.5 8.5 0 1110.8 3a6.5 6.5 0 0010.2 10.2z"/></svg>
+        </button>
+        <button id="vaultSettingsBtn" class="ibtn" title="当前素材库设置" aria-label="库设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 110 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        </button>
+        <button id="help" class="ibtn" title="快捷键与搜索语法 (?)" aria-label="帮助">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 014.8.8c0 1.6-2.3 2-2.3 3.2M12 17h.01"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Obsidian / Sooty 风格素材库切换器 -->
+    <div class="vault-bar">
+      <button id="vaultSwitchBtn" class="vault-btn" title="切换或打开其他本地文件夹">
+        <span class="v-badge" id="vaultBadge">LIB</span>
+        <span class="v-name" id="vaultName">Photo Studio</span>
+        <svg class="v-caret" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div id="vaultMenu" class="pop vault-menu" hidden></div>
+    </div>
+
+    <div class="side-scroll" id="sideBody"></div>
+    <div id="indexStatus" class="index-status tnum" hidden></div>
+    <button id="mcpPill" class="mcp-pill" title="点击查看 MCP 接入配置，允许 AI Agent 读取与标注素材库">
+      <span class="mcp-dot"></span><span>MCP 已就绪</span><small class="tnum">41590</small>
+    </button>
+  </aside>
+
+  <!-- 中央主工作区 -->
+  <main class="main" id="main">
+    <header class="fbar drag-region" id="fbar">
+      <button id="openSide" class="pill-btn side-opener no-drag" title="展开侧栏 (Ctrl+\)" aria-label="展开侧栏">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
+      </button>
+
+      <div class="pill left no-drag">
+        <div class="scope" id="scopeBtn" title="点击返回全部">
+          <strong id="scopeName">全部</strong>
+          <span id="count" class="tnum">0</span>
+        </div>
+        <i class="vdiv"></i>
+        <div class="sbox">
+          <svg class="sico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.8"/><path d="M20 20l-3.6-3.6"/></svg>
+          <input id="search" autocomplete="off" spellcheck="false" placeholder="搜索分类 / 英文 / 拼音 / 标签 / -排除…" aria-label="搜索素材">
+          <button id="clearQ" class="ibtn xs" title="清空搜索" hidden>✕</button>
+          <button id="syntaxBtn" class="ibtn xs" title="搜索语法示例">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.4 2.4 0 014.6.8c0 1.5-2.2 1.9-2.2 3M12 16.8h.01"/></svg>
+          </button>
+          <button id="aiSearchBtn" class="ibtn xs ai-btn" title="AI 描述搜索：用一句话描述画面">
+            <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+          </button>
+        </div>
+        <div id="suggest" class="pop suggest" role="listbox" hidden></div>
+      </div>
+
+      <div class="pill right no-drag">
+        <button id="filterToggle" class="ibtn" title="展开 / 收起快捷筛选" aria-label="快捷筛选">
+          <svg viewBox="0 0 24 24"><path d="M4 6h16l-6 7v5l-4 2v-7L4 6z"/></svg>
+        </button>
+        <div class="fstrip" id="fstrip">
+          <button class="ibtn" data-pop="color" title="按颜色与画面占比筛选" aria-label="颜色筛选">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="9.5" cy="10" r="1.2" fill="currentColor"/><circle cx="14.5" cy="9.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="14" r="1.2" fill="currentColor"/><circle cx="10.5" cy="15" r="1.2" fill="currentColor"/></svg>
+          </button>
+          <button class="ibtn" data-pop="primary" title="按主分类筛选（右键排除）" aria-label="主分类筛选">
+            <svg viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z"/><circle cx="7" cy="7" r="1.2" fill="currentColor"/></svg>
+          </button>
+          <button class="ibtn" id="codePopBtn" data-pop="code" title="按系统编号筛选" aria-label="系统编号筛选">
+            <svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 4l-2 16M16 4l-2 16"/></svg>
+          </button>
+          <button class="ibtn" id="ratingPopBtn" data-pop="rating" title="按星级评分筛选" aria-label="星级筛选">
+            <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/></svg>
+          </button>
+          <button class="ibtn" data-pop="format" title="按格式与构图筛选" aria-label="格式与构图筛选">
+            <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>
+          </button>
+        </div>
+        <i class="vdiv"></i>
+        <button id="viewBtn" class="ibtn" title="视图 / 排序 / 缩放" aria-label="视图设置">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="10" height="7" rx="1.5"/><rect x="15" y="13" width="6" height="7" rx="1.5"/></svg>
+        </button>
+        <button id="toggleInsp" class="ibtn" title="显示 / 隐藏检查器 (Ctrl+I)" aria-label="检查器">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="popover" class="pop filter-pop" hidden></div>
+
+    <!-- 拖入导入提示遮罩 -->
+    <div id="dropOverlay" class="drop-overlay" hidden>
+      <div class="drop-card">
+        <strong>松开以复制导入到当前素材库</strong>
+        <p id="dropHint" class="muted">原文件仅复制，不移动或覆盖已有素材</p>
+      </div>
+    </div>
+
+    <div id="scroller" class="scroller">
+      <div id="pillsWrap" class="pills-wrap" hidden><div id="pills" class="pills"></div></div>
+      <section id="pocketsWrap" class="pockets-wrap" hidden>
+        <div class="pockets-head">
+          <span id="pocketsTitle">文件夹口袋</span>
+          <button id="pocketsToggle" class="link-btn">收起</button>
+        </div>
+        <div id="pockets" class="pockets"></div>
+      </section>
+      <div id="spacer" class="spacer"><div id="grid" class="grid"></div></div>
+      <div id="marquee" class="marquee" hidden></div>
+      <div id="empty" class="empty" hidden></div>
+    </div>
+
+    <div id="batchbar" class="batchbar" hidden>
+      <span id="selCount" class="tnum"></span>
+      <button id="selAll">全选结果</button>
+      <button id="bCompare" title="快捷键 V">并排对比</button>
+      <button id="bTags">分类 / 标签</button>
+      <button id="bBoard">收藏夹</button>
+      <button id="bRate">评分</button>
+      <button id="bDel" class="danger">删除</button>
+      <button id="selNone" class="ghost">取消</button>
+    </div>
+
+    <!-- 多图并排对比层（V 键） -->
+    <section id="compare" class="compare" aria-label="并排对比" hidden>
+      <div class="lb-bar drag-region">
+        <strong id="cmpTitle" class="lb-name no-drag">并排对比</strong>
+        <span class="grow"></span>
+        <div class="lb-acts no-drag">
+          <button id="cmpBg" class="ibtn sm" title="切换底色">◩</button>
+          <button id="cmpZoomReset" class="tnum chip-btn" title="重置同步缩放">100%</button>
+          <button id="cmpClose" class="ibtn sm" title="关闭对比 (Esc)">✕</button>
+        </div>
+      </div>
+      <div id="cmpGrid" class="cmp-grid"></div>
+    </section>
+
+    <!-- 内嵌居中灯箱 -->
+    <section id="lightbox" class="lightbox" aria-label="大图预览" hidden>
+      <div class="lb-bar drag-region">
+        <strong id="lbName" class="lb-name no-drag"></strong>
+        <div class="lb-nav no-drag">
+          <button id="lbPrev" class="ibtn sm" title="上一张 (←)">‹</button>
+          <span id="lbPos" class="tnum muted"></span>
+          <button id="lbNext" class="ibtn sm" title="下一张 (→)">›</button>
+        </div>
+        <span id="lbMeta" class="tnum muted lb-meta"></span>
+        <span class="grow"></span>
+        <div class="lb-acts no-drag">
+          <button id="lbBg" class="ibtn sm" title="切换背景（棋盘格 / 白 / 深灰）">◩</button>
+          <button id="lbPages" class="chip-btn" hidden>全部页</button>
+          <button id="lbZoomReset" class="tnum chip-btn" title="重置缩放">100%</button>
+          <button id="lbPin" class="ibtn sm" title="置顶参考浮窗（悬浮于 AI/PS 上方）">📌</button>
+          <button id="lbReveal" class="ibtn sm" title="在资源管理器中定位">
+            <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+          </button>
+          <button id="lbClose" class="ibtn sm" title="关闭灯箱 (Esc)">✕</button>
+        </div>
+      </div>
+      <div id="lbStage" class="lb-stage"></div>
+    </section>
+  </main>
+
+  <!-- 右侧检查器 -->
+  <aside class="insp" id="inspector" aria-label="素材检查器">
+    <div class="insp-top drag-region">
+      <div class="insp-nav no-drag" id="inspNav" hidden>
+        <button id="prev" class="ibtn sm" title="上一张 (←)">‹</button>
+        <span id="pos" class="tnum muted"></span>
+        <button id="next" class="ibtn sm" title="下一张 (→)">›</button>
+      </div>
+      <span class="muted insp-title" id="inspHead">检查器</span>
+    </div>
+    <div class="insp-empty" id="inspEmpty">
+      <div class="ie-ico">✦</div>
+      <p>单击任意素材查看配色、属性与标签</p>
+      <small class="muted">双击或按 <kbd>Space</kbd> 打开居中灯箱<br>按住素材可直接拖入 AI / PS</small>
+    </div>
+    <div class="insp-body" id="inspBody" hidden>
+      <div id="viewer" class="insp-preview" title="双击或点击进入居中灯箱"></div>
+
+      <div id="paletteRow" class="palette-row" hidden>
+        <div id="swatches" class="swatches"></div>
+        <div id="swatchInfo" class="swatch-info tnum"></div>
+      </div>
+
+      <div class="insp-head-block">
+        <h2 id="filename"></h2>
+        <div id="quickMeta" class="tnum muted quick-meta"></div>
+        <div id="codeline" class="codeline"></div>
+      </div>
+
+      <div class="rate-act-row">
+        <div id="stars" class="stars" role="radiogroup" aria-label="星级评分"></div>
+        <div class="file-acts">
+          <button id="reveal" class="ibtn sm" title="在资源管理器中定位">
+            <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+          </button>
+          <button id="openRaw" class="ibtn sm" title="用默认软件打开（如 Illustrator）">
+            <svg viewBox="0 0 24 24"><path d="M14 5h5v5M10 14L19 5M19 13v5a2 2 0 01-2 2H6a2 2 0 01-2-2V7a2 2 0 012-2h5"/></svg>
+          </button>
+          <button id="pinBtn" class="ibtn sm" title="置顶参考浮窗（悬浮于 AI/PS 上方）">📌</button>
+          <button id="copyImgBtn" class="ibtn sm" title="复制图片本体到剪贴板 (Ctrl+C)">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-6 6-2-2-5 4"/></svg>
+          </button>
+          <button id="copy" class="ibtn sm" title="复制原始路径 (C)">
+            <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+          </button>
+          <button id="delBtn" class="ibtn sm danger" title="删除素材（移入回收站）">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2m-8 0l1 12a2 2 0 002 2h4a2 2 0 002-2l1-12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 鞋型库快捷标注块（数字键 1–8 即时切换，N 下一张未标注） -->
+      <div id="quickBlock" class="quick-block" hidden>
+        <div class="fhead">
+          <span>快捷标注 <small class="muted">1–8 切换 · N 下一未标</small></span>
+          <button type="button" id="nextUnlabeledBtn" class="link-btn">下一未标 (N)</button>
+        </div>
+        <div id="quickChips" class="chips"></div>
+      </div>
+
+      <form id="editor" class="insp-form">
+        <div class="fsec">
+          <div class="fhead">
+            <span>标签</span>
+            <button type="button" id="suggestTagsBtn" class="spark-btn" title="依据相似已标素材推荐候选（需点击确认）">✦ 建议标签</button>
+          </div>
+          <div id="tagEditor" class="tagbox">
+            <input id="tagInput" placeholder="添加标签（维度:值），回车确认">
+          </div>
+          <div id="tagSuggestions" class="sug-box" hidden></div>
+        </div>
+
+        <div class="fsec">
+          <div class="fhead">
+            <span id="primaryEditorLabel">分类</span>
+            <small id="recognitionInfo" class="muted"></small>
+          </div>
+          <input id="roleSearch" class="field minor" placeholder="速搜分类 / 英文 / 拼音…">
+          <div id="roleEditor" class="chips picker"></div>
+        </div>
+
+        <div class="fsec">
+          <div class="fhead"><span id="sourceEditorLabel">来源 / 收藏夹</span></div>
+          <input id="characterEdit" class="field" list="characterOptions" placeholder="来源名称">
+          <datalist id="characterOptions"></datalist>
+          <div id="boardEditor" class="chips mt6"></div>
+        </div>
+
+        <div class="fsec">
+          <div class="fhead"><span>备注</span></div>
+          <textarea id="noteEdit" class="field" rows="3" placeholder="搭配想法、工艺要点或注意事项…"></textarea>
+        </div>
+
+        <div class="savebar" id="savebar" hidden>
+          <button class="primary" type="submit">保存更改</button>
+          <button type="button" id="discardBtn" class="ghost">放弃</button>
+        </div>
+      </form>
+
+      <div class="fsec">
+        <div class="fhead"><span>详细信息</span></div>
+        <dl id="infoTable" class="infotable tnum"></dl>
+      </div>
+
+      <div class="fsec">
+        <div class="fhead">
+          <span>相似素材</span>
+          <button type="button" id="simAllBtn" class="link-btn" hidden>全部相似 →</button>
+        </div>
+        <div id="similar" class="minigrid"></div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- MCP 接入配置弹窗 -->
+<dialog id="mcpDialog">
+  <div class="help">
+    <h3>MCP Agent 接入配置</h3>
+    <p id="mcpStatusLine" class="muted" style="margin:4px 0 10px;font-size:12px"></p>
+    <p style="font-size:12px;margin:0 0 6px;color:var(--w-side-text)">已开放工具：<code>list_vaults</code> · <code>search_assets</code> · <code>get_asset</code> · <code>list_facets</code> · <code>find_similar</code> · <code>update_tags</code></p>
+    <label>HTTP 端点（Streamable MCP，推荐）</label>
+    <input id="mcpHttpUrl" class="field" readonly>
+    <label>Antigravity / Claude / Cursor 配置 JSON（stdio 模式，客户端未启动也可离线读取）</label>
+    <textarea id="mcpConfigJson" class="field" rows="7" readonly style="font-family:Consolas,monospace;font-size:11.5px"></textarea>
+    <div class="dlgbtns">
+      <button type="button" id="mcpCopyBtn" class="primary">复制配置 JSON</button>
+      <button type="button" id="mcpClose">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- 库设置弹窗 -->
+<dialog id="vaultSettingsDialog">
+  <form method="dialog" id="vaultSettingsForm">
+    <h3>当前素材库设置</h3>
+    <p id="vsPath" class="muted" style="font-size:12px;margin:4px 0 12px;overflow-wrap:anywhere"></p>
+    <label>素材库显示名称</label>
+    <input id="vsName" class="field">
+    <label>分类模板</label>
+    <select id="vsProfile" class="field">
+      <option value="disney">迪士尼 IP 角色模板（角色 / 系统编号 / 5 星评分）</option>
+      <option value="shoes">鞋型分类模板（32 小分类 / 6 维度 / 1–8 快捷标注）</option>
+      <option value="generic">通用素材库模板（文件夹 / 颜色 / 标签 / 5 星评分）</option>
+    </select>
+    <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer">
+      <input type="checkbox" id="vsAllowDelete"> 允许在此库中删除原文件（移入系统回收站）
+    </label>
+    <div class="dlgbtns">
+      <button type="button" id="vsClose">取消</button>
+      <button type="button" class="primary" id="vsSave">保存设置</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 批量标签弹窗 -->
+<dialog id="batchDialog">
+  <form id="batchForm" method="dialog">
+    <h3>批量分类 / 标签</h3>
+    <p id="batchCount" class="muted"></p>
+    <div class="seg wide" role="group">
+      <button type="button" data-mode="add" class="on">添加</button>
+      <button type="button" data-mode="remove">移除</button>
+    </div>
+    <label id="batchPrimaryLabel">主分类</label>
+    <input id="batchRoleSearch" class="field minor" placeholder="筛选…">
+    <div id="batchRoles" class="chips picker"></div>
+    <label>其他标签</label>
+    <input id="batchTags" class="field" placeholder="材质:网布, 风格:复古（逗号分隔）">
+    <div class="dlgbtns">
+      <button type="button" id="batchClose">取消</button>
+      <button type="button" class="primary" id="batchSave">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 批量收藏夹弹窗 -->
+<dialog id="boardDialog">
+  <form id="boardForm" method="dialog">
+    <h3>加入收藏夹</h3>
+    <p id="boardCount" class="muted"></p>
+    <div id="boardChoices" class="chips"></div>
+    <label>新建收藏夹</label>
+    <input id="boardNew" class="field" placeholder="如：送审用、2027春夏">
+    <div class="dlgbtns">
+      <button type="button" id="boardClose">取消</button>
+      <button type="button" class="primary" id="boardSave">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 快捷键与语法帮助 -->
+<dialog id="helpDialog">
+  <div class="help">
+    <h3>搜索语法</h3>
+    <ul>
+      <li>多词组合：<code>草莓熊 BG 粉色</code> 或 <code>14 板鞋 白色</code></li>
+      <li>支持中文 / 英文 / 全拼 / 首字母：<code>lotso</code> <code>cmx</code> <code>banxie</code> <code>ldx</code></li>
+      <li>排除任意词或标签：<code>米奇 -米妮</code>（侧栏可<strong>右键点击</strong>直接排除）</li>
+      <li>结构化条件：<code>rating:&gt;=4</code> <code>size:&gt;5mb</code> <code>ratio:landscape</code> <code>color:#e86a92</code></li>
+    </ul>
+    <h3>快捷键与桌面交互</h3>
+    <ul class="keys">
+      <li><kbd>/</kbd> 聚焦搜索</li><li><kbd>Space</kbd> / 双击 打开灯箱</li>
+      <li><kbd>↑↓←→</kbd> 移动选中</li><li><kbd>1</kbd>–<kbd>5</kbd> 评分 / <kbd>1</kbd>–<kbd>8</kbd> 鞋型快捷标注</li>
+      <li><kbd>N</kbd> 下一未标（鞋型）</li><li><kbd>M</kbd> 聚焦标签输入</li>
+      <li><kbd>Ctrl</kbd>+<kbd>\</kbd> 折叠侧栏</li><li><kbd>Ctrl</kbd>+<kbd>I</kbd> 折叠检查器</li>
+      <li><kbd>Alt</kbd>+<kbd>1/2/3</kbd> 切换视图</li><li><kbd>Ctrl</kbd>+<kbd>Z</kbd> 撤销标注</li>
+      <li>拖拽素材 → AI / PS</li><li>拖入文件 → 复制导入</li>
+    </ul>
+    <div class="dlgbtns"><button id="helpClose" class="primary">知道了</button></div>
+  </div>
+</dialog>
+
+<div id="toast" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>

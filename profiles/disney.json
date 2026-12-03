@@ -1,0 +1,33 @@
+{
+  "id": "disney",
+  "name": "迪士尼角色素材",
+  "badge": "IP",
+  "dataDir": "workbench",
+  "fileTypes": ["ai","eps","pdf","psd","png","jpg","jpeg","webp","gif","bmp","tif","tiff","pptx","xlsx"],
+  "sourceLabel": "系列文件夹",
+  "sourceRename": {
+    "7玛丽猫": "玛丽猫",
+    "疯狂东武城": "疯狂动物城",
+    "齐齐蒂蒂": "奇奇与蒂蒂",
+    "png": "未归类图片"
+  },
+  "primaryFacet": {
+    "key": "角色",
+    "label": "角色",
+    "fixedOrder": false,
+    "catalogFile": "workbench/public/characters.json"
+  },
+  "systemCode": {
+    "pattern": "_([A-Z]{2,3})(\\d+)",
+    "prefixPattern": "^(\\d{5,})_",
+    "label": "迪士尼系统编号",
+    "readOnly": true
+  },
+  "dimensions": ["内容"],
+  "filterLogic": "allAND",
+  "rating": true,
+  "quickTagMode": false,
+  "allowDelete": true,
+  "importNaming": "original",
+  "aliasesFile": "workbench/public/aliases.json"
+}

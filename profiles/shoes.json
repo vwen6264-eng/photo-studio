@@ -1,0 +1,29 @@
+{
+  "id": "shoes",
+  "name": "鞋型分类",
+  "badge": "SHOE",
+  "dataDir": "workbench",
+  "fileTypes": ["jpg","jpeg","png","webp","gif","bmp"],
+  "sourceLabel": "来源目录",
+  "sourceRename": {},
+  "primaryFacet": {
+    "key": "款式",
+    "label": "鞋型小分类",
+    "fixedOrder": true,
+    "values": [
+      "02乐福鞋","15穆勒鞋","51休闲平底凉鞋","59休闲厚底凉鞋","82休闲一脚套靴","85长靴",
+      "18时装高跟单鞋","24时装平底单鞋","52时装平底凉鞋","56时装高跟凉鞋","81休闲系带靴","84时装靴",
+      "95工装鞋","23健步鞋","42老爹鞋","09户外鞋","12运动鞋","65运动凉鞋","67户外凉鞋","07薄底单鞋",
+      "29渔夫鞋","61人字拖","62凉拖","30毛毛单鞋","31家居鞋","36休闲单鞋","66水晶鞋","69洞洞鞋",
+      "89雪地靴","11慢跑鞋","14板鞋","IP"
+    ]
+  },
+  "systemCode": null,
+  "dimensions": ["品牌","风格","材质","工艺","季节","区域"],
+  "filterLogic": "sameDimOR_crossDimAND",
+  "rating": false,
+  "quickTagMode": true,
+  "allowDelete": false,
+  "importNaming": "shoe_date_seq",
+  "aliasesFile": "workbench/public/aliases.json"
+}
