@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>区域截图</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;user-select:none}
+  html,body{width:100vw;height:100vh;overflow:hidden;cursor:crosshair;background:#000;font:12px/1.4 "Microsoft YaHei UI","Segoe UI",sans-serif}
+  #bg{position:fixed;inset:0;width:100vw;height:100vh;object-fit:fill;pointer-events:none}
+  #scrim{position:fixed;inset:0;background:rgba(0,0,0,.44);pointer-events:none}
+  #sel{
+    position:fixed;display:none;border:2px solid #fff;
+    box-shadow:0 0 0 9999px rgba(0,0,0,.44),0 0 0 1px rgba(0,0,0,.5);
+    pointer-events:none;
+  }
+  #sizeBadge{
+    position:fixed;display:none;padding:2px 8px;border-radius:6px;
+    background:rgba(15,15,18,.88);color:#fff;font-family:Consolas,monospace;font-size:11.5px;
+    border:1px solid rgba(255,255,255,.18);pointer-events:none;z-index:10;
+  }
+  #tip{
+    position:fixed;top:18px;left:50%;transform:translateX(-50%);
+    background:rgba(15,15,18,.86);color:#eee;padding:6px 14px;border-radius:999px;
+    border:1px solid rgba(255,255,255,.15);font-size:12px;pointer-events:none;z-index:10;
+  }
+  #bar{
+    position:fixed;display:none;gap:6px;padding:6px;border-radius:11px;
+    background:rgba(18,18,22,.94);border:1px solid rgba(255,255,255,.15);
+    box-shadow:0 12px 30px rgba(0,0,0,.45);z-index:20;
+  }
+  #bar button{
+    border:none;border-radius:7px;padding:6px 12px;font-size:12px;cursor:pointer;
+    background:rgba(255,255,255,.12);color:#f4f4f6;font-weight:500;
+  }
+  #bar button:hover{background:rgba(255,255,255,.22)}
+  #bar button.primary{background:#fff;color:#111;font-weight:600}
+  #bar button.primary:hover{background:#e8e8ec}
+</style>
+</head>
+<body>
+<img id="bg" alt="">
+<div id="scrim"></div>
+<div id="sel"></div>
+<div id="sizeBadge"></div>
+<div id="tip">拖动框选截图区域 · 松手保存 · Esc 取消</div>
+<div id="bar">
+  <button id="btnCancel">取消 (Esc)</button>
+  <button id="btnCopy">仅复制</button>
+  <button id="btnAnnotate">编辑批注</button>
+  <button id="btnSave" class="primary">保存到 Photo Studio (Enter)</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let imgW = 0, imgH = 0, dragging = false, sx = 0, sy = 0, rect = null;
+
+window.captureApi.onInit(({ dataUrl, width, height }) => {
+  const img = $('bg');
+  img.src = dataUrl;
+  img.onload = () => { imgW = img.naturalWidth || width; imgH = img.naturalHeight || height; };
+});
+
+function drawRect(x, y, w, h) {
+  rect = { x, y, w, h };
+  $('scrim').style.display = 'none';
+  const s = $('sel');
+  s.style.display = 'block';
+  s.style.left = x + 'px'; s.style.top = y + 'px';
+  s.style.width = w + 'px'; s.style.height = h + 'px';
+  const scaleX = imgW ? imgW / window.innerWidth : 1;
+  const scaleY = imgH ? imgH / window.innerHeight : 1;
+  const b = $('sizeBadge');
+  b.style.display = 'block';
+  b.textContent = `${Math.round(w * scaleX)} × ${Math.round(h * scaleY)}`;
+  b.style.left = Math.max(8, x) + 'px';
+  b.style.top = Math.max(8, y - 28) + 'px';
+}
+
+function showBar() {
+  if (!rect || rect.w < 6 || rect.h < 6) return;
+  const bar = $('bar');
+  bar.style.display = 'flex';
+  const bx = Math.min(window.innerWidth - 310, Math.max(8, rect.x + rect.w - 300));
+  const by = rect.y + rect.h + 10 + 46 > window.innerHeight ? Math.max(8, rect.y - 48) : rect.y + rect.h + 10;
+  bar.style.left = bx + 'px';
+  bar.style.top = by + 'px';
+}
+
+document.addEventListener('mousedown', e => {
+  if (e.target.closest('#bar')) return;
+  dragging = true;
+  sx = e.clientX; sy = e.clientY;
+  $('bar').style.display = 'none';
+  $('tip').style.display = 'none';
+  drawRect(sx, sy, 1, 1);
+});
+
+document.addEventListener('mousemove', e => {
+  if (!dragging) return;
+  const x = Math.min(sx, e.clientX), y = Math.min(sy, e.clientY);
+  const w = Math.abs(e.clientX - sx), h = Math.abs(e.clientY - sy);
+  drawRect(x, y, w, h);
+});
+
+document.addEventListener('mouseup', () => {
+  if (!dragging) return;
+  dragging = false;
+  if (!rect || rect.w < 6 || rect.h < 6) {
+    $('sel').style.display = 'none';
+    $('sizeBadge').style.display = 'none';
+    $('scrim').style.display = 'block';
+    rect = null;
+    return;
+  }
+  showBar();
+});
+
+async function commit(copyOnly, annotate = false) {
+  if (!rect || rect.w < 4 || rect.h < 4) return;
+  const img = $('bg');
+  const scaleX = (img.naturalWidth || window.innerWidth) / window.innerWidth;
+  const scaleY = (img.naturalHeight || window.innerHeight) / window.innerHeight;
+  const cw = Math.max(1, Math.round(rect.w * scaleX));
+  const ch = Math.max(1, Math.round(rect.h * scaleY));
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  c.getContext('2d').drawImage(img, Math.round(rect.x * scaleX), Math.round(rect.y * scaleY), cw, ch, 0, 0, cw, ch);
+  await window.captureApi.save(c.toDataURL('image/png'), copyOnly, annotate);
+}
+
+$('btnCancel').onclick = () => window.captureApi.cancel();
+$('btnCopy').onclick = () => commit(true, false);
+$('btnAnnotate').onclick = () => commit(false, true);
+$('btnSave').onclick = () => commit(false, false);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') window.captureApi.cancel();
+  if (e.key === 'Enter' && rect && rect.w >= 6 && rect.h >= 6) commit(false);
+});
+</script>
+</body>
+</html>

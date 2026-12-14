@@ -6,10 +6,19 @@ files:
   - "main/**"
   - "renderer/**"
   - "profiles/**"
+  - "ai/engine.py"
+  - "ai/doc_converter.py"
+  - "native/ps-drop-bridge.exe"
+  - "extension/**"
   - "mcp-server.cjs"
   - "build/icon.ico"
   - "build/icon.png"
   - "package.json"
+asarUnpack:
+  - "ai/**"
+  - "native/**"
+  - "extension/**"
+  - "mcp-server.cjs"
 win:
   icon: build/icon.ico
   target:

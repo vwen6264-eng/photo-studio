@@ -3,7 +3,7 @@
   "name": "鞋型分类",
   "badge": "SHOE",
   "dataDir": "workbench",
-  "fileTypes": ["jpg","jpeg","png","webp","gif","bmp"],
+  "fileTypes": ["jpg","jpeg","png","webp","gif","bmp","pdf","html","htm","pptx"],
   "sourceLabel": "来源目录",
   "sourceRename": {},
   "primaryFacet": {

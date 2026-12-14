@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Save to Photo Studio</title>
+<style>
+body{width:292px;margin:0;padding:14px;font:13px/1.5 "Microsoft YaHei UI",system-ui,sans-serif;color:#141414;background:#fcfcfc}
+h3{margin:0 0 8px;font-size:14px;display:flex;align-items:center;justify-content:space-between}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px;background:#c2414b}
+.dot.ok{background:#4cb782}
+label{display:block;font-size:11.5px;color:#666;margin:10px 0 4px}
+select,input{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #ddd;border-radius:7px;font:inherit}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.acts button{padding:8px 8px;border:1px solid #ddd;border-radius:9px;background:#fff;cursor:pointer;font:600 12px/1.3 inherit;color:#18181b}
+.acts button:hover{border-color:#2d7ec9;color:#2d7ec9;background:#f2f8ff}
+.acts button.primary{background:#141416;color:#fff;border-color:#141416}
+.acts button.primary:hover{background:#2d2d34;color:#fff}
+p.tip{font-size:11.5px;color:#777;margin:10px 0 0;line-height:1.55}
+</style>
+</head>
+<body>
+<h3><span><i id="dot" class="dot"></i>Photo Studio 采集</span><small id="st" style="font-weight:400;color:#888">检测中…</small></h3>
+<label>目标素材库</label>
+<select id="vault"></select>
+<label>默认存入子文件夹（留空存根目录）</label>
+<input id="folder" placeholder="例如：玛丽珍 / 草莓熊">
+<div class="acts">
+  <button id="btnRegion" class="primary">📸 区域截图 (Ctrl+A)</button>
+  <button id="btnBatch">🧩 多选 / 整板采集</button>
+</div>
+<p class="tip">4 种采集方式：<br>• 拖动任意图片到窗口右侧边缘快速归类<br>• 悬停大图点「＋ 收图」或右键保存<br>• 网页按 <b>Ctrl+A</b> 框选区域截图（附带来源网址）<br>• X / 小红书帖子行内按钮一键收正文 + 原图</p>
+<script src="popup.js"></script>
+</body>
+</html>

@@ -17,11 +17,12 @@ const FOLDER_TINTS = [
 ];
 
 let vault = null, profile = null, vaultsList = [];
-let assets = [], byId = new Map(), catalog = {}, aliases = {roles:{}, series:{}}, vis = {};
+let assets = [], byId = new Map(), catalog = {}, aliases = {roles:{}, series:{}}, vis = {}, ocrMap = {};
 let primaryAlias = new Map(), seriesAlias = new Map(), primaryThumb = new Map(), dupSet = null, _codeCounts = null;
 let shown = [], selected = new Set(), current = null, focusIdx = -1, lastClick = -1, edit = null, editOrig = '';
 let recent = [], quickRecent = [], undoStack = [];
 let activePop = null, lbOpen = false, lbScale = 1, lbX = 0, lbY = 0, lbBgIdx = 0, aiMode = false;
+let randSeed = null, imgSearchHits = null, imgSearchLabel = '', imgSearchCtx = null, clipHits = null;
 const COLOR_DOTS = [
   ['红','#E5484D'],['橙','#F08A38'],['黄','#F2D04B'],['绿','#4DAE68'],['青','#39AFC2'],['蓝','#4788E5'],
   ['紫','#8F5CE0'],['粉','#E36FA4'],['棕','#8A5A36'],['白','#F5F5F5'],['灰','#9EA3AE'],['黑','#1C1D20']
@@ -42,6 +43,8 @@ const ui = {
   rowH: LS.get('rowH', 190),
   cardSize: LS.get('cardSize', 196),
   bgMode: LS.get('bgMode', 'none'),
+  imgRadius: LS.get('imgRadius', 8),
+  gridGap: LS.get('gridGap', 10),
   sqCover: LS.get('sqCover', false),
   pocketsOpen: LS.get('pocketsOpen', true),
   fstrip: LS.get('fstrip', true)
@@ -153,7 +156,7 @@ async function fetchVaultData(keepScroll){
   try{
     const data = await fetch(`${apiBase()}/api/bootstrap`).then(r => {if(!r.ok) throw Error('读取素材库失败');return r.json();});
     vault = data.vault;profile = data.vault.profile;
-    catalog = data.catalog || {};aliases = data.aliases || {};vis = data.visual || {};
+    catalog = data.catalog || {};aliases = data.aliases || {};vis = data.visual || {};ocrMap = data.ocr || {};
     dupSet = null;_codeCounts = null;
     assets = data.assets || [];assets.forEach(derive);byId = new Map(assets.map(a => [a.id, a]));
     buildIndexes();
@@ -189,8 +192,9 @@ function derive(a){
   a.palette = (v?.p || []).map(([hx, pct]) => ({hex:hx.toUpperCase(), pct, rgb:hexToRgb(hx)}));
   a.colors = v?.c || [];a.line = v ? v.l : null;
   if(v?.d && v.d !== '0000000000000000'){a.h1 = parseInt(v.d.slice(0, 8), 16);a.h2 = parseInt(v.d.slice(8), 16);}else a.h1 = a.h2 = null;
+  a.ocr = ocrMap[a.id] || '';
   a.hasPrev = !!(a.image || a.preview);
-  a.hay = [a.name, a.id, a.character, a.note, a.code, ...a.tags, ...a.boards, ...a.primaries.flatMap(keysForPrimary), ...keysForSeries(a.character), ...a.colors.map(c => c + '色'), a.line ? '线稿' : ''].join(' ').toLowerCase();
+  a.hay = [a.name, a.id, a.character, a.note, a.ocr, a.sourceUrl, a.code, ...a.tags, ...a.boards, ...a.primaries.flatMap(keysForPrimary), ...keysForSeries(a.character), ...a.colors.map(c => c + '色'), a.line ? '线稿' : ''].join(' ').toLowerCase();
 }
 
 function buildIndexes(){
@@ -403,7 +407,11 @@ function match(a, skip, S = F, T = rawTerms()){
   if(skip !== 'recent' && S.recent && !recent.includes(a.id)) return false;
   if(skip !== 'prefix' && S.prefix && a.prefix !== S.prefix) return false;
   if(skip !== 'sim' && S.sim){const b = byId.get(S.sim);if(!b || a === b || dist(a, b) > 14) return false;}
-  if(aiMode && T.length){return aiScore(a, $('search').value) > 0;}
+  if(imgSearchHits && !imgSearchHits.has(a.id)) return false;
+  if(aiMode && T.length){
+    if(clipHits && clipHits.has(a.id)) return true;
+    return aiScore(a, $('search').value) > 0;
+  }
   for(const raw of T){
     const p = parseQueryToken(raw);
     if(p.kind === 'rating'){if(p.op === '>=' && a.rating < p.val) return false;if(p.op === '>' && a.rating <= p.val) return false;if(p.op === '<=' && a.rating > p.val) return false;if(p.op === '=' && a.rating !== p.val) return false;}
@@ -426,8 +434,10 @@ function compute(){
   shown = assets.filter(a => match(a, null, F, T));
   const simA = F.sim && byId.get(F.sim), byName = (x, y) => collator.compare(x.name, y.name);
   if(simA) shown.sort((x, y) => dist(x, simA) - dist(y, simA));
+  else if(imgSearchHits) shown.sort((x, y) => (imgSearchHits.get(y.id) || 0) - (imgSearchHits.get(x.id) || 0));
+  else if(randSeed){shown.sort((x, y) => (randSeed.get(x.id) || 0) - (randSeed.get(y.id) || 0));}
   else if(aiMode && T.length){
-    const q = $('search').value, sc = new Map(shown.map(a => [a, aiScore(a, q)]));
+    const q = $('search').value, sc = new Map(shown.map(a => [a, (clipHits?.get(a.id) || 0) * 35 + aiScore(a, q)]));
     shown.sort((x, y) => sc.get(y) - sc.get(x) || byName(x, y));
   }
   else if(ui.sort === 'size') shown.sort((x, y) => y.size - x.size);
@@ -469,6 +479,8 @@ function pillList(S = F){
   if(S.recent) P.push({label:'最近查看', drop:X => X.recent = false});
   if(S.prefix) P.push({label:'前缀 ' + S.prefix, drop:X => X.prefix = ''});
   if(S.sim){const b = byId.get(S.sim);P.push({label:'相似于 ' + (b ? b.name : ''), drop:X => X.sim = ''});}
+  if(imgSearchHits) P.push({label:'以图搜图: ' + imgSearchLabel, drop:() => {imgSearchHits = null;imgSearchLabel = '';}});
+  if(randSeed) P.push({label:'随机灵感', drop:() => {randSeed = null;}});
   return P;
 }
 function scopeTitle(){
@@ -497,7 +509,7 @@ function renderPills(){
   $('ratingPopBtn').classList.toggle('on', !!(F.minRating || F.unrated));
   document.querySelector('[data-pop="format"]').classList.toggle('on', !!(F.formats.size || F.ratio || F.look));
 }
-function clearAll(){F = emptyF();$('search').value = '';$('clearQ').hidden = true;closePop();update();}
+function clearAll(){F = emptyF();imgSearchHits = null;imgSearchLabel = '';imgSearchCtx = null;$('imgSearchChip').hidden = true;clipHits = null;randSeed = null;$('search').value = '';$('clearQ').hidden = true;closePop();update();}
 
 /* ---------- 左侧导航栏 ---------- */
 function toggleSet(incKey, exKey, val, exclude){
@@ -523,8 +535,9 @@ function renderSidebar(){
     ['全部', assets.length, '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>', () => !pillList().length && !rawTerms().length, clearAll],
     [profile.id === 'shoes' ? '未标注鞋型' : '待确认', assets.filter(a => a.status === 'review').length, '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>', () => F.status === 'review', () => {F = emptyF();F.status = 'review';update();}],
     ['最近查看', recent.filter(id => byId.has(id)).length, '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', () => F.recent, () => {F = emptyF();F.recent = true;ui.sort = 'recent';update();}],
-    ['星标 / 高分', assets.filter(a => a.favorite || a.rating >= 4).length, '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>', () => F.fav, () => {F = emptyF();F.fav = true;update();}],
-    ['疑似重复', dupSet ? dupSet.size : '…', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 012-2h10"/>', () => F.look === 'dup', () => {F = emptyF();F.look = 'dup';update();}]
+    ['星标 / 高分', assets.filter(a => a.favorite || a.rating >= 4).length, '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z"/>', () => F.fav, () => {F = emptyF();randSeed = null;F.fav = true;update();}],
+    ['随机灵感', assets.length, '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>', () => !!randSeed, () => {F = emptyF();randSeed = new Map(assets.map(a => [a.id, Math.random()]));update();toast('已随机打乱灵感顺序');}],
+    ['疑似重复', dupSet ? dupSet.size : '…', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 012-2h10"/>', () => F.look === 'dup', () => {F = emptyF();randSeed = null;F.look = 'dup';update();}]
   ];
   if(profile.id === 'disney') core.push(['无角色图案', assets.filter(a => a.status === 'norole').length, '<path d="M4 6h16M4 12h10M4 18h7"/>', () => F.status === 'norole', () => {F = emptyF();F.status = 'norole';update();}]);
   for(const [label, n, svg, on, act] of core){
@@ -715,7 +728,7 @@ const V = {cols:1, rowH:0, cardH:0, first:-1, last:-1, rows:[], witems:[]};
 function layoutGrid(){
   const sc = $('scroller'), W = Math.max(240, sc.clientWidth - 36), g = $('grid');g.style.transform = '';
   if(ui.view === 'justified'){
-    const gap = 10, target = ui.rowH, rows = [];
+    const gap = ui.gridGap, target = ui.rowH, rows = [];
     let row = [], sum = 0, y = 0;
     for(let i = 0; i < shown.length; i++){
       const ar = shown[i].ar;row.push({i, ar});sum += ar;
@@ -735,7 +748,7 @@ function layoutGrid(){
     $('spacer').style.height = Math.max(0, y) + 'px';
     g.className = 'grid';g.style.gridTemplateColumns = '';g.style.gridAutoRows = '';g.style.gap = '';
   }else if(ui.view === 'waterfall'){
-    const gap = 10, cols = Math.max(2, Math.floor((W + gap) / (ui.cardSize + gap)));
+    const gap = ui.gridGap, cols = Math.max(2, Math.floor((W + gap) / (ui.cardSize + gap)));
     const cw = (W - (cols - 1) * gap) / cols;
     const colY = new Array(cols).fill(0), items = [];
     for(let i = 0; i < shown.length; i++){
@@ -748,7 +761,7 @@ function layoutGrid(){
     $('spacer').style.height = Math.max(0, ...colY) + 'px';
     g.className = 'grid';g.style.gridTemplateColumns = '';g.style.gridAutoRows = '';g.style.gap = '';
   }else if(ui.view === 'square'){
-    const gap = 10;V.cols = Math.max(2, Math.floor((W + gap) / (ui.cardSize + gap)));
+    const gap = ui.gridGap;V.cols = Math.max(2, Math.floor((W + gap) / (ui.cardSize + gap)));
     const cw = Math.round((W - (V.cols - 1) * gap) / V.cols);V.cardH = cw;V.rowH = cw + gap;
     $('spacer').style.height = Math.max(0, Math.ceil(shown.length / V.cols) * V.rowH) + 'px';
     g.className = 'grid squarev';g.style.gridTemplateColumns = `repeat(${V.cols},minmax(0,1fr))`;g.style.gridAutoRows = cw + 'px';g.style.gap = gap + 'px';
@@ -757,7 +770,7 @@ function layoutGrid(){
     $('spacer').style.height = Math.max(0, shown.length * V.rowH) + 'px';
     g.className = 'grid listv';g.style.gridTemplateColumns = '1fr';g.style.gridAutoRows = '56px';g.style.gap = '4px';
   }else{
-    const gap = 12;V.cols = Math.max(1, Math.floor((W + gap) / (ui.cardSize + gap)));
+    const gap = ui.gridGap;V.cols = Math.max(1, Math.floor((W + gap) / (ui.cardSize + gap)));
     const cw = (W - (V.cols - 1) * gap) / V.cols;V.cardH = Math.round(cw * .9 + 66);V.rowH = V.cardH + gap;
     $('spacer').style.height = Math.max(0, Math.ceil(shown.length / V.cols) * V.rowH) + 'px';
     g.className = 'grid cards';g.style.gridTemplateColumns = `repeat(${V.cols},minmax(0,1fr))`;g.style.gridAutoRows = V.cardH + 'px';g.style.gap = gap + 'px';
@@ -804,7 +817,13 @@ function sqitemHTML(a, i){
 <div class="jcap-sub tnum"><span>${esc(a.primaries.slice(0, 2).join(' · ') || a.character)}</span><span class="jcap-stars">${(profile.rating && starsStr(a.rating)) || mb(a.size)}</span></div></div></div>`;
 }
 function thumbHTML(a, ph = true){
-  return a.hasPrev ? `<img loading="lazy" decoding="async" src="${esc(previewURL(a))}" alt="${esc(a.name)}" draggable="false">` : ph ? `<span class="ph"><b>${esc(a.ext.toUpperCase())}</b><small>无预览</small></span>` : `<b>${esc(a.ext.toUpperCase())}</b>`;
+  const ext = (a.ext || '').toLowerCase();
+  if (a.hasPrev) return `<img loading="lazy" decoding="async" src="${esc(previewURL(a))}" alt="${esc(a.name)}" draggable="false">`;
+  if (ph && ['html', 'htm', 'pptx', 'pdf'].includes(ext)) {
+    const badgeColor = ext === 'pptx' ? '#d9534f' : ext === 'pdf' ? '#e5484d' : '#2563eb';
+    return `<img loading="lazy" decoding="async" src="${esc(previewURL(a))}" alt="${esc(a.name)}" draggable="false" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span class="ph doc-ph" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:12px;text-align:center;"><b style="background:${badgeColor};color:#fff;padding:3px 10px;border-radius:6px;font-size:12px;letter-spacing:.5px;">${esc(ext.toUpperCase())}</b><small style="font-size:11px;line-height:1.35;max-width:90%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${esc(a.name)}</small></span>`;
+  }
+  return ph ? `<span class="ph"><b>${esc(a.ext.toUpperCase())}</b><small>无预览</small></span>` : `<b>${esc(a.ext.toUpperCase())}</b>`;
 }
 function jitemHTML(a, it){
   const cls = ['jitem', selected.has(a.id) && 'sel', it.i === focusIdx && 'focus'].filter(Boolean).join(' ');
@@ -846,6 +865,7 @@ function syncItemStates(){
 
 /* ---------- 总更新 ---------- */
 function update(keepScroll){
+  document.body.classList.toggle('filter-review', F.status === 'review');
   compute();renderPills();renderSidebar();renderPockets();
   if(!keepScroll) $('scroller').scrollTop = 0;
   focusIdx = shown.length ? Math.min(Math.max(focusIdx, 0), shown.length - 1) : -1;
@@ -922,6 +942,8 @@ window.addEventListener('mouseup', () => {if(mq){$('marquee').hidden = true;mq =
 let dragDepth = 0;
 $('main').addEventListener('dragenter', e => {
   if(!e.dataTransfer.types.includes('Files')) return;
+  if(mbOpen && !window.MoodboardAnnotate?.isMinimized?.()) return;
+  if(e.target.closest?.('#mbMiniDock')) return;
   dragDepth++;$('dropOverlay').hidden = false;
   const target = F.series.size === 1 ? [...F.series][0] : vault?.name;
   $('dropHint').textContent = `将复制导入到「${target}」（不移动或覆盖原文件）`;
@@ -930,6 +952,8 @@ $('main').addEventListener('dragover', e => {if(e.dataTransfer.types.includes('F
 $('main').addEventListener('dragleave', () => {if(--dragDepth <= 0){dragDepth = 0;$('dropOverlay').hidden = true;}});
 $('main').addEventListener('drop', async e => {
   if(!e.dataTransfer.types.includes('Files')) return;
+  if(mbOpen && !window.MoodboardAnnotate?.isMinimized?.()) return;
+  if(e.target.closest?.('#mbMiniDock')) return;
   e.preventDefault();dragDepth = 0;$('dropOverlay').hidden = true;
   let folder = '';
   if(F.series.size === 1){const s = [...F.series][0];folder = assets.find(a => a.character === s)?.source || s;if(folder === '根目录') folder = '';}
@@ -964,8 +988,10 @@ function inspect(a, force){
   current = a;
   recent = [a.id, ...recent.filter(x => x !== a.id)].slice(0, 120);LS.set(`recent.${vault.id}`, recent);
   const pk = pPrefix();
-  edit = {character:a.character, primaries:[...a.primaries], other:a.tags.filter(t => !t.startsWith(pk)), boards:[...a.boards], note:a.note || ''};
+  edit = {character:a.character, primaries:[...a.primaries], other:a.tags.filter(t => !t.startsWith(pk)), boards:[...a.boards], note:a.note || '', sourceUrl:a.sourceUrl || ''};
   editOrig = snapshotEdit();
+  $('sourceUrlSec').hidden = !a.sourceUrl;
+  $('sourceUrlEdit').value = a.sourceUrl || '';
   $('inspEmpty').hidden = true;$('inspBody').hidden = false;$('inspNav').hidden = false;
   const i = shown.indexOf(a);$('pos').textContent = i >= 0 ? `${i + 1} / ${shown.length}` : '';
   $('viewer').innerHTML = a.hasPrev ? `<img src="${esc(previewURL(a))}" alt="${esc(a.name)}">` : `<span class="ph"><b>${esc(a.ext.toUpperCase())}</b><small>无预览</small></span>`;
@@ -1185,7 +1211,9 @@ function renderSimilar(){
 }
 $('similar').onclick = e => {const m = e.target.closest('[data-id]');if(m) inspect(byId.get(m.dataset.id));};
 $('codeline').onclick = e => {const b = e.target.closest('[data-f]');if(!b) return;const {f, v} = b.dataset;if(f === 'prefix') F.prefix = v;else if(f === 'look') F.look = v;else F[f].add(v);update();};
-function markDirty(){if(!edit) return;edit.character = $('characterEdit').value.trim();edit.note = $('noteEdit').value;$('savebar').hidden = !isDirty();}
+function markDirty(){if(!edit) return;edit.character = $('characterEdit').value.trim();edit.note = $('noteEdit').value;edit.sourceUrl = $('sourceUrlEdit').value.trim();$('savebar').hidden = !isDirty();}
+$('sourceUrlEdit').addEventListener('input', markDirty);
+$('openSourceUrl').onclick = () => {const u = $('sourceUrlEdit').value.trim();if(u) window.studio.openExternal?.(u);};
 $('characterEdit').addEventListener('input', () => {markDirty();renderPrimaryEditor();});
 $('noteEdit').addEventListener('input', markDirty);
 $('roleSearch').addEventListener('input', renderPrimaryEditor);
@@ -1202,8 +1230,8 @@ async function saveCurrent(){
   const a = current, tags = [...edit.primaries.map(r => pPrefix() + r), ...edit.other];
   pushUndo([a.id]);
   try{
-    await postJSON('/api/tags', {ids:[a.id], character:edit.character || a.source, tags, boards:edit.boards, note:edit.note});
-    Object.assign(a, {character:edit.character || a.source, tags, boards:[...edit.boards], note:edit.note});derive(a);
+    await postJSON('/api/tags', {ids:[a.id], character:edit.character || a.source, tags, boards:edit.boards, note:edit.note, sourceUrl:edit.sourceUrl});
+    Object.assign(a, {character:edit.character || a.source, tags, boards:[...edit.boards], note:edit.note, sourceUrl:edit.sourceUrl});derive(a);
     _codeCounts = null;buildIndexes();editOrig = snapshotEdit();markDirty();update(true);inspect(a, true);toast('已保存（Ctrl+Z 可撤销）');
   }catch(err){toast('保存失败：' + err.message);}
 }
@@ -1274,9 +1302,39 @@ function renderLightbox(a){
   const i = shown.indexOf(a);$('lbPos').textContent = i >= 0 ? `${i + 1} / ${shown.length}` : '';
   $('lbMeta').textContent = `${a.w} × ${a.h} · ${a.ext.toUpperCase()} · ${mb(a.size)}`;
   $('lbZoomReset').textContent = '100%';
-  const pdf = ['pdf', 'ai'].includes(a.ext);$('lbPages').hidden = !(pdf && a.hasPrev);
+  const ext = (a.ext || '').toLowerCase();
+  const pdf = ['pdf', 'ai'].includes(ext);
+  const isHtml = ['html', 'htm'].includes(ext);
+  const isPptx = ext === 'pptx';
+  $('lbPages').hidden = !(pdf && a.hasPrev);
+  const editBtn = $('lbEditDoc');
+  const convA = $('lbConvertA');
+  const convB = $('lbConvertB');
+  if (isHtml) {
+    editBtn.hidden = false; editBtn.textContent = '编辑 HTML';
+    convA.hidden = false; convA.textContent = '转 PDF'; convA.dataset.fmt = 'pdf';
+    convB.hidden = false; convB.textContent = '转 PPTX'; convB.dataset.fmt = 'pptx';
+  } else if (ext === 'pdf') {
+    editBtn.hidden = false; editBtn.textContent = '批注/编辑 PDF';
+    convA.hidden = false; convA.textContent = '转 PPTX'; convA.dataset.fmt = 'pptx';
+    convB.hidden = false; convB.textContent = '转 HTML'; convB.dataset.fmt = 'html';
+  } else if (isPptx) {
+    editBtn.hidden = true;
+    convA.hidden = false; convA.textContent = '转 PDF'; convA.dataset.fmt = 'pdf';
+    convB.hidden = false; convB.textContent = '转 HTML'; convB.dataset.fmt = 'html';
+  } else {
+    editBtn.hidden = convA.hidden = convB.hidden = true;
+  }
   const st = $('lbStage');st.className = 'lb-stage ' + LB_BGS[lbBgIdx];
-  st.innerHTML = a.hasPrev ? `<img id="lbImg" src="${esc(previewURL(a))}" alt="${esc(a.name)}" draggable="false">` : pdf ? `<iframe title="源文件" src="${esc(assetURL(a))}"></iframe>` : `<span class="ph"><b>${esc(a.ext.toUpperCase())}</b><small>点击右上角用默认软件打开</small></span>`;
+  st.innerHTML = isHtml
+    ? `<iframe title="HTML 预览" src="${esc(assetURL(a))}" style="width:100%;height:100%;border:0;background:#fff;"></iframe>`
+    : a.hasPrev
+      ? `<img id="lbImg" src="${esc(previewURL(a))}" alt="${esc(a.name)}" draggable="false">`
+      : pdf
+        ? `<iframe title="源文件" src="${esc(assetURL(a))}"></iframe>`
+        : `<div class="ph" style="display:flex;flex-direction:column;align-items:center;gap:10px;"><b>${esc(a.ext.toUpperCase())}</b><small>支持点击下方或右上角用默认软件打开</small><button id="lbStageOpen" class="chip-btn" style="padding:6px 14px;cursor:pointer;">用默认软件打开</button></div>`;
+  const stOpen = $('lbStageOpen');
+  if (stOpen) stOpen.onclick = () => window.studio?.openPath(vault.id, a.id);
 }
 function applyLbTransform(){const img = $('lbImg');if(!img) return;img.style.transform = `translate(${lbX}px,${lbY}px) scale(${lbScale})`;$('lbZoomReset').textContent = Math.round(lbScale * 100) + '%';}
 $('lbStage').addEventListener('wheel', e => {if(!$('lbImg')) return;e.preventDefault();lbScale = Math.max(.25, Math.min(8, lbScale * (e.deltaY < 0 ? 1.15 : .87)));applyLbTransform();}, {passive:false});
@@ -1285,10 +1343,35 @@ $('lbStage').addEventListener('mousedown', e => {if(e.target.id === 'lbImg'){dra
 window.addEventListener('mousemove', e => {if(!drag) return;lbX = e.clientX - drag.x;lbY = e.clientY - drag.y;applyLbTransform();});
 window.addEventListener('mouseup', () => {if(drag){$('lbImg')?.classList.remove('drag');drag = null;}});
 $('lbPrev').onclick = () => step(-1);$('lbNext').onclick = () => step(1);
-$('lbClose').onclick = closeLightbox;$('lbReveal').onclick = () => current && reveal(current);
+$('lbClose').onclick = closeLightbox;$('lbBack').onclick = closeLightbox;$('lbOpenApp').onclick = () => current && window.studio?.openPath(vault.id, current.id);$('lbReveal').onclick = () => current && reveal(current);
 $('lbZoomReset').onclick = () => {lbScale = 1;lbX = 0;lbY = 0;applyLbTransform();};
 $('lbBg').onclick = () => {lbBgIdx = (lbBgIdx + 1) % 3;$('lbStage').className = 'lb-stage ' + LB_BGS[lbBgIdx];};
 $('lbPages').onclick = () => {if(current) $('lbStage').innerHTML = `<iframe title="全部页" src="${esc(assetURL(current))}"></iframe>`;};
+$('lbEditDoc').onclick = async () => {
+  if (!current || !window.studio) return;
+  const ext = (current.ext || '').toLowerCase();
+  try {
+    if (ext === 'html' || ext === 'htm') await window.studio.openHtmlEditor(vault.id, current.id);
+    else if (ext === 'pdf') await window.studio.openPdfEditor(vault.id, current.id);
+  } catch (err) { toast('打开编辑器失败：' + err.message); }
+};
+async function runLightboxConvert(btn) {
+  if (!current || !window.studio) return;
+  const fmt = btn.dataset.fmt;
+  if (!fmt) return;
+  const oldTxt = btn.textContent;
+  btn.disabled = true; btn.textContent = '转换中…';
+  try {
+    const res = await window.studio.docConvert(vault.id, current.id, fmt);
+    toast(`转换完成：${res.name}`);
+  } catch (err) {
+    toast('转换失败：' + err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = oldTxt;
+  }
+}
+$('lbConvertA').onclick = e => runLightboxConvert(e.currentTarget);
+$('lbConvertB').onclick = e => runLightboxConvert(e.currentTarget);
 
 /* ---------- 悬浮快捷筛选 & 视图弹窗 ---------- */
 function closePop(){activePop = null;$('popover').hidden = true;$('popover').classList.remove('color-pop');}
@@ -1386,12 +1469,17 @@ ${ui.view === 'square' ? `<div class="pop-row" style="margin-bottom:6px"><span>�
 <div class="pop-row"><span>排序</span><select id="pvSort" class="field" style="width:auto;padding:4px 8px">
 <option value="relevance"${ui.sort === 'relevance' ? ' selected' : ''}>综合排序</option><option value="name"${ui.sort === 'name' ? ' selected' : ''}>文件名</option>${profile.systemCode ? `<option value="code"${ui.sort === 'code' ? ' selected' : ''}>系统编号</option>` : ''}${profile.rating ? `<option value="rating"${ui.sort === 'rating' ? ' selected' : ''}>星级 ↓</option>` : ''}<option value="size"${ui.sort === 'size' ? ' selected' : ''}>大小 ↓</option><option value="mtime"${ui.sort === 'mtime' ? ' selected' : ''}>修改日期 ↓</option></select></div>
 <div class="pop-row"><span>缩略图大小</span><input id="pvSize" type="range" min="120" max="280" step="10" value="${ui.view === 'justified' ? ui.rowH : ui.cardSize}"></div>
+<div class="pop-row"><span>图片圆角 <b id="pvRadVal" class="tnum">${ui.imgRadius}px</b></span><input id="pvRad" type="range" min="0" max="24" step="2" value="${ui.imgRadius}"></div>
+<div class="pop-head mt6"><span>排列间距</span></div>
+<div class="seg wide"><button data-g="2" class="${ui.gridGap === 2 ? 'on' : ''}">极紧</button><button data-g="6" class="${ui.gridGap === 6 ? 'on' : ''}">紧凑</button><button data-g="10" class="${ui.gridGap === 10 ? 'on' : ''}">标准</button><button data-g="18" class="${ui.gridGap === 18 ? 'on' : ''}">宽松</button></div>
 <div class="pop-head mt6"><span>画布底色</span></div>
 <div class="seg wide"><button data-b="none" class="${ui.bgMode === 'none' ? 'on' : ''}">无边框</button><button data-b="check" class="${ui.bgMode === 'check' ? 'on' : ''}">棋盘格</button><button data-b="solid" class="${ui.bgMode === 'solid' ? 'on' : ''}">纯白</button><button data-b="dark" class="${ui.bgMode === 'dark' ? 'on' : ''}">深灰</button></div>`;
     pop.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {setView(b.dataset.v);openPop('view', true);});
     pop.querySelectorAll('[data-sq]').forEach(b => b.onclick = () => {ui.sqCover = b.dataset.sq === '1';LS.set('sqCover', ui.sqCover);applyPrefs();openPop('view', true);});
     $('pvSort').onchange = e => {ui.sort = e.target.value;LS.set('sort', ui.sort);update();};
     $('pvSize').oninput = e => {const v = +e.target.value;if(ui.view === 'justified'){ui.rowH = v;LS.set('rowH', v);}else{ui.cardSize = v;LS.set('cardSize', v);}layoutGrid();};
+    $('pvRad').oninput = e => {const v = +e.target.value;ui.imgRadius = v;LS.set('imgRadius', v);$('pvRadVal').textContent = v + 'px';document.documentElement.style.setProperty('--img-radius', v + 'px');};
+    pop.querySelectorAll('[data-g]').forEach(b => b.onclick = () => {ui.gridGap = +b.dataset.g;LS.set('gridGap', ui.gridGap);layoutGrid();openPop('view', true);});
     pop.querySelectorAll('[data-b]').forEach(b => b.onclick = () => {ui.bgMode = b.dataset.b;LS.set('bgMode', ui.bgMode);applyPrefs();openPop('view', true);});
   }
 }
@@ -1509,7 +1597,7 @@ $('search').addEventListener('keydown', e => {
   const open = !$('suggest').hidden;
   if(e.key === 'ArrowDown' && open){e.preventDefault();const it = [...$('suggest').querySelectorAll('.sitem')];if(!it.length) return;suggOn = (suggOn + 1) % it.length;it.forEach((x, i) => x.classList.toggle('on', i === suggOn));}
   else if(e.key === 'ArrowUp' && open){e.preventDefault();const it = [...$('suggest').querySelectorAll('.sitem')];if(!it.length) return;suggOn = (suggOn - 1 + it.length) % it.length;it.forEach((x, i) => x.classList.toggle('on', i === suggOn));}
-  else if(e.key === 'Enter'){e.preventDefault();if(aiMode){$('suggest').hidden = true;update();}else if(open && suggOn >= 0) applySuggest(sugg[suggOn]);else{convertTerms();$('suggest').hidden = true;update();}}
+  else if(e.key === 'Enter'){e.preventDefault();if(aiMode){$('suggest').hidden = true;runAiSearch();}else if(open && suggOn >= 0) applySuggest(sugg[suggOn]);else{convertTerms();$('suggest').hidden = true;update();}}
   else if(e.key === 'Backspace' && !e.target.value){const P = pillList();if(P.length){P[P.length - 1].drop(F);update();}}
   else if(e.key === 'Escape'){if(open) $('suggest').hidden = true;else e.target.blur();}
 });
@@ -1537,6 +1625,7 @@ function applySaved(o){
 /* ---------- 偏好 / 快捷键 / 主进程事件 ---------- */
 function setView(v){ui.view = v;LS.set('view', v);layoutGrid();}
 function applyPrefs(){
+  document.documentElement.style.setProperty('--img-radius', ui.imgRadius + 'px');
   const theme = LS.get('theme', 'light');
   document.documentElement.dataset.theme = theme;
   window.studio?.setThemeOverlay?.(theme);
@@ -1565,18 +1654,39 @@ $('toggleSide').onclick = toggleSidebar;$('openSide').onclick = toggleSidebar;$(
 $('refresh').onclick = async () => {await fetchVaultData(true);toast('已重新扫描素材');};
 $('help').onclick = () => $('helpDialog').showModal();$('helpClose').onclick = () => $('helpDialog').close();
 $('mcpPill').onclick = async () => {
-  const info = await window.studio.getMcpInfo();
-  $('mcpStatusLine').textContent = info.running ? `● 本机 MCP 服务运行中（仅监听 127.0.0.1:${info.port}）` : '○ 端口被占用，仍可使用下方 stdio 脚本离线接入';
+  const [info, st] = await Promise.all([window.studio.getMcpInfo(), window.studio.aiStatus?.() || Promise.resolve({})]);
+  $('mcpStatusLine').textContent = info.running ? `● 本机服务运行中（127.0.0.1:${info.port} · MCP + 浏览器采集插件）` : '○ 端口被占用，仍可使用 stdio 脚本离线接入';
+  $('mcpAllowWrite').checked = info.allowWrite !== false;
+  $('aiModelBadges').innerHTML = [
+    st.u2net ? '✓ u2net 去背景' : '○ u2net 未就绪',
+    st.ocr ? '✓ PP-OCRv4' : '○ OCR 未就绪',
+    (st.clip_vision && st.clip_text) ? '✓ CLIP 语义' : '○ CLIP 未就绪'
+  ].join(' · ');
   $('mcpHttpUrl').value = info.url;
-  $('mcpConfigJson').value = JSON.stringify({
-    mcpServers: {
-      'photo-studio': {
-        command: 'node',
-        args: [info.stdioPath]
-      }
-    }
-  }, null, 2);
+  $('mcpConfigJson').value = JSON.stringify({ mcpServers: { 'photo-studio': { command: 'node', args: [info.stdioPath] } } }, null, 2);
   $('mcpDialog').showModal();
+};
+$('mcpAllowWrite').onchange = async e => {
+  await window.studio.setMcpPerms({ allowWrite: e.target.checked });
+  toast(e.target.checked ? 'MCP 已开启：允许 Agent 修改标签' : 'MCP 已切换为：仅只读模式');
+};
+$('openExtBtn').onclick = () => { window.studio.openExtDir?.(); toast('已打开插件目录：在 Edge/Chrome 扩展页开启开发者模式并加载此文件夹'); };
+$('runOcrIdx').onclick = async () => {
+  if(!vault) return;
+  $('aiTaskLog').textContent = '正在用 PP-OCRv4 批量识别画面文字（每批 150 张）…';
+  try{
+    const r = await window.studio.aiOcrIndex(vault.id, 150);
+    $('aiTaskLog').textContent = `OCR 完成：本次新增 ${r.done} 张，累计 ${r.total} 张${r.remaining ? `（剩余 ${r.remaining} 张，可再次点击继续）` : '（全库完成）'}`;
+    await fetchVaultData(true);
+  }catch(e){$('aiTaskLog').textContent = 'OCR 失败：' + e.message;}
+};
+$('runClipIdx').onclick = async () => {
+  if(!vault) return;
+  $('aiTaskLog').textContent = '正在计算本地 CLIP 语义向量（每批 250 张）…';
+  try{
+    const r = await window.studio.aiClipIndex(vault.id, 250);
+    $('aiTaskLog').textContent = `CLIP 完成：本次新增 ${r.done} 张，累计 ${r.total} 张${r.remaining ? `（剩余 ${r.remaining} 张，可再次点击继续）` : '（全库完成）'}`;
+  }catch(e){$('aiTaskLog').textContent = 'CLIP 索引失败：' + e.message;}
 };
 $('mcpClose').onclick = () => $('mcpDialog').close();
 $('mcpCopyBtn').onclick = async () => {
@@ -1592,20 +1702,42 @@ window.studio.onIndexProgress(({done, total, updated}) => {
   }
 });
 window.studio.onFilesUpdated(() => {fetchVaultData(true);});
+window.studio.onFocusAsset?.(id => {
+  const a = byId.get(id);
+  if(a){inspect(a);const i = shown.indexOf(a);if(i >= 0){focusIdx = i;scrollToIdx(i);syncItemStates();}}
+});
+window.studio.onAnnotateAsset?.(async id => {
+  await fetchVaultData(true);
+  const a = byId.get(id);
+  if(a) openMoodboard([a]);
+});
 
 document.addEventListener('keydown', e => {
+  if(mbOpen && !window.MoodboardAnnotate?.isMinimized?.() && window.MoodboardAnnotate?.handleKeydown(e)) return;
   const tag = e.target.tagName, typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){if(current){e.preventDefault();saveCurrent();}return;}
   if((e.ctrlKey || e.metaKey) && e.key === '\\'){e.preventDefault();toggleSidebar();return;}
   if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i'){e.preventDefault();toggleInspector();return;}
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j'){e.preventDefault();openQuickJump('jump');return;}
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k'){e.preventDefault();openQuickJump('cmd');return;}
   if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing){e.preventDefault();undo();return;}
   if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !typing && !window.getSelection()?.toString()){const t = current || shown[focusIdx];if(t){e.preventDefault();copyImage(t);}return;}
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !typing && vault){
+    e.preventDefault();
+    const folder = F.series.size === 1 ? (assets.find(a => a.character === [...F.series][0])?.source || [...F.series][0]) : '';
+    window.studio.pasteToVault?.(vault.id, folder === '根目录' ? '' : folder).then(async r => {
+      if(r?.ok){toast(`已粘贴图片到「${r.vaultName}」：${r.name}`);await fetchVaultData(true);}
+      else toast('剪贴板中没有图片（可在 PS 中按 Ctrl+C 复制后再粘贴）');
+    }).catch(err => toast('粘贴失败：' + err.message));
+    return;
+  }
   if(e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)){e.preventDefault();setView(['justified', 'waterfall', 'square', 'cards', 'list'][+e.key - 1]);return;}
   if(document.querySelector('dialog[open]')) return;
   if(typing){if(e.key === 'Escape' && tag !== 'INPUT') e.target.blur();return;}
   if(e.key === '/'){e.preventDefault();$('search').focus();return;}
   if(e.key === '?'){e.preventDefault();$('helpDialog').showModal();return;}
   if(e.key === 'Escape'){
+    if(mbOpen) return closeMoodboard();
     if(cmpOpen) return closeCompare();
     if(!$('vaultMenu').hidden){$('vaultMenu').hidden = true;return;}
     if(activePop) return closePop();
@@ -1615,6 +1747,7 @@ document.addEventListener('keydown', e => {
   }
   if(e.ctrlKey || e.metaKey || e.altKey) return;
   if(e.key.toLowerCase() === 'v' && selected.size >= 2){e.preventDefault();return openCompare();}
+  if(e.key.toLowerCase() === 'b' && (selected.size >= 1 || current)){e.preventDefault();return openMoodboard();}
   if(lbOpen && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')){e.preventDefault();return step(e.key === 'ArrowLeft' ? -1 : 1);}
   const mv = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-V.cols, ArrowDown:V.cols}[e.key];
   if(mv){e.preventDefault();focusIdx = Math.max(0, Math.min(shown.length - 1, (focusIdx < 0 ? 0 : focusIdx + mv)));scrollToIdx(focusIdx);inspect(shown[focusIdx]);syncItemStates();return;}
@@ -1632,3 +1765,469 @@ document.addEventListener('keydown', e => {
 window.addEventListener('beforeunload', e => {if(isDirty()){e.preventDefault();e.returnValue = '';}});
 
 initApp();
+
+
+/* ---------- v2.0：外部图片以图搜图 + CLIP 语义搜图 + 无损工具 + 情绪板 + Ctrl+J/K ---------- */
+async function runAiSearch(){
+  const q = $('search').value.trim();
+  clipHits = null;
+  if(!q || !vault){update();return;}
+  if(window.studio.aiClipSearch){
+    try{
+      const r = await window.studio.aiClipSearch(vault.id, q);
+      if(r?.ok && r.hits?.length) clipHits = new Map(r.hits);
+    }catch{}
+  }
+  update();
+}
+
+// 1. v2.1 升级：使用图片搜索（支持外部图/库内图拖入搜索框 + 缩略图胶囊 + 视觉/语义切换）
+function clearImgSearch(){
+  imgSearchHits = null;imgSearchLabel = '';imgSearchCtx = null;
+  $('imgSearchChip').hidden = true;
+  update();
+}
+async function runImageSearch(filePath, label, thumbUrl, mode = 'auto', assetId = ''){
+  if((!filePath && !assetId) || !vault) return;
+  imgSearchCtx = { filePath, assetId, thumbUrl: thumbUrl || '', label: label || (filePath ? filePath.split(/[\\/]/).pop() : '图片'), mode };
+  if(thumbUrl) $('imgSearchThumb').src = thumbUrl;
+  $('imgSearchChip').hidden = false;
+  $('imgSearchMode').textContent = mode === 'visual' ? '视觉' : '语义';
+  toast(mode === 'visual' ? '正在按视觉构图与配色检索相似素材…' : '正在用本地 CLIP 检索同主题与相似素材…');
+  try{
+    const r = assetId
+      ? await window.studio.aiImageSearchAsset(vault.id, assetId, mode)
+      : await window.studio.aiImageSearch(vault.id, filePath, mode);
+    if(r?.ok && r.hits?.length){
+      imgSearchHits = new Map(r.hits);
+      imgSearchLabel = imgSearchCtx.label;
+      $('imgSearchMode').textContent = r.mode === 'clip' ? '语义' : '视觉';
+      update();
+      toast(`以图搜图完成（${r.mode === 'clip' ? 'CLIP 语义' : '视觉相似'} · 找到 ${r.hits.length} 份素材）`);
+    }else toast('未找到画面相似的素材');
+  }catch(e){toast('以图搜图失败：' + e.message);}
+}
+$('imgSearchClear').onclick = clearImgSearch;
+$('imgSearchMode').onclick = () => {
+  if(!imgSearchCtx) return;
+  const next = imgSearchCtx.mode === 'visual' ? 'auto' : 'visual';
+  runImageSearch(imgSearchCtx.filePath, imgSearchCtx.label, imgSearchCtx.thumbUrl, next, imgSearchCtx.assetId);
+};
+const searchPill = $('search').closest('.pill.left');
+searchPill.addEventListener('dragover', e => {
+  if(e.dataTransfer.types.includes('Files')){e.preventDefault();e.stopPropagation();searchPill.classList.add('img-drop');}
+});
+searchPill.addEventListener('dragleave', () => searchPill.classList.remove('img-drop'));
+searchPill.addEventListener('drop', async e => {
+  if(!e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();e.stopPropagation();searchPill.classList.remove('img-drop');
+  dragDepth = 0;$('dropOverlay').hidden = true;
+  const f = e.dataTransfer.files[0];
+  if(f){
+    const thumb = URL.createObjectURL(f);
+    await runImageSearch(window.studio.getPathForFile(f), f.name, thumb, 'auto');
+  }
+});
+$('imgSearchBtn').onclick = () => $('imgSearchFile').click();
+$('imgSearchFile').onchange = async e => {
+  const f = e.target.files[0];e.target.value = '';
+  if(f){
+    const thumb = URL.createObjectURL(f);
+    await runImageSearch(window.studio.getPathForFile(f), f.name, thumb, 'auto');
+  }
+};
+
+// 2. 无损图片小工具（u2net 去背景 / 去白边 / 转 WebP / PP-OCRv4 识字）
+$('mediaTools').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-tool]');
+  if(!btn || !current || !vault) return;
+  const tool = btn.dataset.tool;
+  btn.disabled = true;
+  const origText = btn.textContent;
+  btn.textContent = '处理中…';
+  try{
+    if(tool === 'ocr'){
+      const r = await window.studio.aiOcrFile(vault.id, current.id);
+      if(r?.text){
+        await navigator.clipboard.writeText(r.text).catch(() => {});
+        toast(`识别到文字（已复制）：${r.text.slice(0, 60)}`);
+      }else toast('未在画面中识别到文字');
+    }else{
+      const r = await window.studio.aiTool(vault.id, current.id, tool, {format:'webp', quality:85});
+      toast(`已无损另存新文件：${r.name}`);
+      await fetchVaultData(true);
+    }
+  }catch(err){toast('处理失败：' + err.message);}
+  finally{btn.disabled = false;btn.textContent = origText;}
+});
+
+// 3. v2.2：情绪板画布 + CleanShot 截图批注 + Adobe AI 图层层级管理
+let mbOpen = false;
+function openMoodboard(explicitList){
+  const list = explicitList || (selected.size ? [...selected].map(id => byId.get(id)).filter(Boolean).slice(0, 16) : (current ? [current] : []));
+  if(!list.length) return toast('请先选中至少 1 份素材');
+  mbOpen = true;
+  window.MoodboardAnnotate.open(list, {
+    previewURL,
+    toast,
+    getVault: () => vault,
+    getAssetById: id => byId.get(id),
+    refreshVault: () => fetchVaultData(true),
+    onClose: () => { mbOpen = false; }
+  });
+}
+function closeMoodboard(){ mbOpen = false; window.MoodboardAnnotate?.close(); }
+$('bMoodboard').onclick = () => openMoodboard();
+$('mbClose').onclick = closeMoodboard;
+
+// 4. v2.1：Ctrl+J 拼音快跳 & Ctrl+K 选中素材无损工具箱 + 全局命令面板
+let qjMode = 'jump', qjItems = [], qjIdx = 0;
+function getToolTargets(){
+  if(selected.size) return [...selected].map(id => byId.get(id)).filter(Boolean);
+  if(current) return [current];
+  if(shown[focusIdx]) return [shown[focusIdx]];
+  return [];
+}
+$('bTools').onclick = () => openQuickJump('cmd');
+function openQuickJump(mode){
+  qjMode = mode;
+  $('qjInput').value = '';
+  const targets = getToolTargets();
+  $('qjInput').placeholder = mode === 'cmd'
+    ? (targets.length ? `在选择上运行一个工具（已选 ${targets.length} 份）或输入命令…` : '输入命令（截图 / 搁板 / 切换库 / 视图 / 主题 / AI 索引）…')
+    : '输入中文或拼音快跳到分类、文件夹或收藏夹…';
+  renderQuickJump();
+  $('quickJumpDialog').showModal();
+  $('qjInput').focus();
+}
+function renderQuickJump(){
+  const q = $('qjInput').value.trim().toLowerCase();
+  const groups = [];
+  if(qjMode === 'cmd'){
+    const targets = getToolTargets();
+    if(targets.length){
+      const tCount = targets.length;
+      const imgTools = [
+        ['🗜️', '压缩图像 Compress Images', '格式相同，但更小', 'compress 压缩 变小', () => openMediaTool('compress', targets)],
+        ['🔄', '转换图片 Convert Images', 'JPEG、WebP、PNG、AVIF', 'convert 转换 格式 webp jpg png avif', () => openMediaTool('convert', targets)],
+        ['📐', '调整图片大小 Resize Images', '按长边像素或百分比', 'resize 缩放 尺寸 大小', () => openMediaTool('resize', targets)],
+        ['✂️', '裁剪、旋转和翻转 Crop, Rotate and Flip', '按比例或自由裁剪', 'crop rotate flip 裁剪 旋转 翻转', () => openMediaTool('transform', targets)],
+        ['🧩', '拼贴 Collage', '并排或网格拼贴', 'collage 拼贴 拼图 并排 网格', () => openMediaTool('collage', targets)],
+        ['✨', '以此图搜相似（视觉 / 语义）', '以图搜图', 'similar 相似 以图搜图', () => runImageSearch('', targets[0].name, previewURL(targets[0]), 'auto', targets[0].id)],
+        ['🪄', 'AI 去背景 (u2net 标准版)', '另存透明 PNG', 'rembg 抠图 去背景', () => runQuickBatchTool('rembg', targets)],
+        ['⬜', '自动去白边 / 透明边', '另存新图', 'trim 去白边 裁边', () => runQuickBatchTool('trim', targets)],
+        ['🔤', 'PP-OCRv4 识别画面文字', '提取中英文并复制', 'ocr 识字 文字', async () => {
+          try{
+            const r = await window.studio.aiOcrFile(vault.id, targets[0].id);
+            if(r?.text){await navigator.clipboard.writeText(r.text).catch(() => {});toast(`识别到文字（已复制）：${r.text.slice(0, 60)}`);}
+            else toast('未在画面中识别到文字');
+          }catch(e){toast('识字失败：' + e.message);}
+        }]
+      ];
+      const matched = imgTools.filter(([, l, s, kw]) => !q || l.toLowerCase().includes(q) || s.includes(q) || kw.includes(q));
+      if(matched.length) groups.push([`图片工具 · 已选 ${tCount} 份（全部无损另存，不覆盖原图）`, matched.map(([ico, label, tag, , fn]) => ({ico, label, tag, fn}))]);
+    }
+    const cmds = [
+      ['📸', '区域截图 (Ctrl+A)', '全局截图', 'screenshot 截图', () => window.studio.startCapture?.('area')],
+      ['🪟', '显示 / 隐藏顶部吸附搁板', 'Notch Shelf', 'shelf 搁板 顶部', () => window.studio.toggleShelf?.()],
+      ['🎨', '切换亮 / 暗模式', '主题', 'theme dark light 主题 暗黑', () => $('theme').click()],
+      ['🎲', '随机灵感漫游', '视图', 'random 随机 漫游', () => {F = emptyF();randSeed = new Map(assets.map(a => [a.id, Math.random()]));update();}],
+      ['▦', '等高瀑布流 (Alt+1)', '排列', 'justified 瀑布流', () => setView('justified')],
+      ['▥', '等宽瀑布流 (Alt+2)', '排列', 'waterfall 瀑布流', () => setView('waterfall')],
+      ['⊞', '规整方格 (Alt+3)', '排列', 'square 方格', () => setView('square')],
+      ['📂', '打开其他本地文件夹 (Obsidian 多库)', '素材库', 'vault folder 文件夹', openFolderVault],
+      ['⚙️', 'AI 引擎 / OCR / CLIP / MCP 设置', '工具', 'mcp ai ocr clip', () => $('mcpPill').click()],
+      ['🧩', '打开浏览器采集插件目录', '采集', 'extension 插件', () => window.studio.openExtDir?.()],
+      ['🧹', '清空全部筛选', '筛选', 'clear 清空', clearAll]
+    ];
+    for(const v of vaultsList) cmds.push(['📁', `切换到「${v.name}」`, '素材库', v.name.toLowerCase(), () => loadVault(v.id)]);
+    const matchedCmds = cmds.filter(([, l, t, kw]) => !q || l.toLowerCase().includes(q) || t.includes(q) || kw.includes(q));
+    if(matchedCmds.length) groups.push(['全局命令', matchedCmds.map(([ico, label, tag, , fn]) => ({ico, label, tag, fn}))]);
+  }else{
+    const list = [];
+    for(const p of primaryNamesFor('')){
+      if(!q || matchKeys(keysForPrimary(p), q)) list.push({ico:'🏷️', label:p, tag:profile.primaryFacet?.label || '分类', fn:() => {F = emptyF();F.primary.add(p);update();}});
+    }
+    for(const s of [...new Set(assets.map(a => a.character))]){
+      if(!q || matchKeys(keysForSeries(s), q)) list.push({ico:'📂', label:s, tag:profile.sourceLabel || '文件夹', fn:() => {F = emptyF();F.series.add(s);update();}});
+    }
+    for(const b of allBoards()){
+      if(!q || b.toLowerCase().includes(q)) list.push({ico:'📌', label:b, tag:'收藏夹', fn:() => {F = emptyF();F.boards.add(b);update();}});
+    }
+    if(list.length) groups.push(['快速跳转', list.slice(0, 14)]);
+  }
+  qjItems = [];qjIdx = 0;
+  const box = $('qjList');box.replaceChildren();
+  for(const [gTitle, items] of groups){
+    const gh = document.createElement('div');gh.className = 'qj-group';gh.textContent = gTitle;box.append(gh);
+    for(const it of items){
+      const idx = qjItems.length;
+      qjItems.push(it);
+      const b = document.createElement('button');b.className = 'qj-item' + (idx === 0 ? ' on' : '');
+      b.dataset.idx = idx;
+      b.innerHTML = `<span class="qj-ico">${it.ico || '✦'}</span><span>${esc(it.label)}</span><small>${esc(it.tag)}</small>`;
+      b.onclick = () => {$('quickJumpDialog').close();it.fn();};
+      box.append(b);
+    }
+  }
+}
+$('qjInput').oninput = renderQuickJump;
+$('qjInput').onkeydown = e => {
+  if(e.key === 'ArrowDown'){e.preventDefault();qjIdx = (qjIdx + 1) % Math.max(1, qjItems.length);}
+  else if(e.key === 'ArrowUp'){e.preventDefault();qjIdx = (qjIdx - 1 + Math.max(1, qjItems.length)) % Math.max(1, qjItems.length);}
+  else if(e.key === 'Enter' && qjItems[qjIdx]){e.preventDefault();$('quickJumpDialog').close();qjItems[qjIdx].fn();return;}
+  else if(e.key === 'Escape'){$('quickJumpDialog').close();return;}
+  else return;
+  $('qjList').querySelectorAll('.qj-item').forEach(el => el.classList.toggle('on', +el.dataset.idx === qjIdx));
+  $('qjList').querySelector('.qj-item.on')?.scrollIntoView({block:'nearest'});
+};
+
+// 5. v2.1 无损媒体工具弹窗（Compress / Convert / Resize / Crop-Rotate-Flip / Collage）
+$('mtClose').onclick = () => $('mediaToolDialog').close();
+async function runQuickBatchTool(tool, targets, opts = {}){
+  if(!targets.length || !vault) return;
+  toast(`正在处理 ${targets.length} 份素材（无损另存新文件）…`);
+  try{
+    const r = targets.length === 1
+      ? await window.studio.aiTool(vault.id, targets[0].id, tool, opts)
+      : await window.studio.aiToolBatch(vault.id, targets.map(t => t.id), tool, opts);
+    toast(targets.length === 1 ? `已另存新文件：${r.name}` : `批量完成：已另存 ${r.count} 份新文件`);
+    await fetchVaultData(true);
+  }catch(e){toast('处理失败：' + e.message);}
+}
+
+function openMediaTool(kind, targets){
+  if(!targets?.length) return toast('请先选中至少 1 份素材');
+  const dlg = $('mediaToolDialog'), body = $('mtBody'), foot = $('mtFoot');
+  body.replaceChildren();foot.replaceChildren();
+  $('mtSub').textContent = `已选 ${targets.length} 份 · 全部另存新文件，绝不覆盖原图`;
+
+  if(kind === 'compress'){
+    $('mtTitle').textContent = '压缩图像 Compress Images';
+    body.innerHTML = `
+      <div class="mt-row"><label>输出格式</label><span>保持原格式（同格式压小体积）</span></div>
+      <div class="mt-row"><label>压缩质量</label><input id="mtQual" type="range" min="35" max="95" step="5" value="80" style="flex:1"><strong id="mtQualV" class="tnum">80%</strong></div>
+      <div class="mt-note">将在原目录另存为 <code>*_min.原扩展名</code>，保留原图完好无损。</div>`;
+    $('mtQual').oninput = e => { $('mtQualV').textContent = e.target.value + '%'; };
+    foot.innerHTML = `<button type="button" id="mtCancel">取消</button><button type="button" id="mtRun" class="primary">开始压缩（${targets.length} 份）</button>`;
+    $('mtCancel').onclick = () => dlg.close();
+    $('mtRun').onclick = async () => {
+      const q = +$('mtQual').value;dlg.close();
+      await runQuickBatchTool('compress', targets, {format:'same', quality:q});
+    };
+  }else if(kind === 'convert'){
+    $('mtTitle').textContent = '转换图片 Convert Images';
+    let fmt = 'webp';
+    body.innerHTML = `
+      <div class="mt-row"><label>目标格式</label><div class="chips" id="mtFmts">
+        <button type="button" class="chip on" data-f="webp">WebP（轻量高清）</button>
+        <button type="button" class="chip" data-f="jpg">JPEG（通用）</button>
+        <button type="button" class="chip" data-f="png">PNG（无损透明）</button>
+        <button type="button" class="chip" data-f="avif">AVIF（极致压缩）</button>
+      </div></div>
+      <div class="mt-row"><label>输出质量</label><input id="mtQual" type="range" min="40" max="100" step="5" value="88" style="flex:1"><strong id="mtQualV" class="tnum">88%</strong></div>`;
+    $('mtFmts').querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+      fmt = b.dataset.f;
+      $('mtFmts').querySelectorAll('[data-f]').forEach(x => x.classList.toggle('on', x === b));
+    });
+    $('mtQual').oninput = e => { $('mtQualV').textContent = e.target.value + '%'; };
+    foot.innerHTML = `<button type="button" id="mtCancel">取消</button><button type="button" id="mtRun" class="primary">开始转换（${targets.length} 份）</button>`;
+    $('mtCancel').onclick = () => dlg.close();
+    $('mtRun').onclick = async () => {
+      const q = +$('mtQual').value;dlg.close();
+      await runQuickBatchTool('convert', targets, {format:fmt, quality:q});
+    };
+  }else if(kind === 'resize'){
+    $('mtTitle').textContent = '调整图片大小 Resize Images';
+    let mode = 'longside';
+    body.innerHTML = `
+      <div class="mt-row"><label>缩放方式</label><div class="seg"><button type="button" class="on" data-m="longside">按长边像素</button><button type="button" data-m="percent">按百分比</button></div></div>
+      <div class="mt-row"><label id="mtValLbl">长边像素</label><input id="mtVal" class="field" type="number" value="1200" min="10" max="8000" style="width:120px"><div class="chips" id="mtPresets"></div></div>`;
+    const renderPresets = () => {
+      const ps = mode === 'longside' ? [800, 1200, 1920, 2400] : [25, 50, 75, 150];
+      $('mtValLbl').textContent = mode === 'longside' ? '长边像素 (px)' : '缩放比例 (%)';
+      $('mtVal').value = mode === 'longside' ? 1200 : 50;
+      $('mtPresets').innerHTML = ps.map(v => `<button type="button" class="chip" data-p="${v}">${v}${mode === 'longside' ? 'px' : '%'}</button>`).join('');
+      $('mtPresets').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { $('mtVal').value = b.dataset.p; });
+    };
+    body.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+      mode = b.dataset.m;
+      body.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b));
+      renderPresets();
+    });
+    renderPresets();
+    foot.innerHTML = `<button type="button" id="mtCancel">取消</button><button type="button" id="mtRun" class="primary">开始缩放（${targets.length} 份）</button>`;
+    $('mtCancel').onclick = () => dlg.close();
+    $('mtRun').onclick = async () => {
+      const val = +$('mtVal').value || (mode === 'longside' ? 1200 : 50);dlg.close();
+      await runQuickBatchTool('resize', targets, {mode, value:val});
+    };
+  }else if(kind === 'transform'){
+    $('mtTitle').textContent = '裁剪、旋转和翻转 Crop, Rotate and Flip';
+    const first = targets[0];
+    let rot = 0, flipH = false, flipV = false, crop = {x:0.05, y:0.05, w:0.9, h:0.9}, aspect = 0;
+    body.innerHTML = `
+      <div class="mt-preview-box">
+        <div class="crop-stage" id="cropStage">
+          <img id="cropImg" src="${esc(previewURL(first))}" alt="">
+          <div class="crop-rect" id="cropRect"><div class="crop-handle" id="cropHandle"></div></div>
+        </div>
+      </div>
+      <div class="mt-row"><label>裁剪比例</label><div class="chips" id="mtAspect">
+        <button type="button" class="chip on" data-a="0">自由</button>
+        <button type="button" class="chip" data-a="1">1:1</button>
+        <button type="button" class="chip" data-a="0.75">3:4</button>
+        <button type="button" class="chip" data-a="1.3333">4:3</button>
+        <button type="button" class="chip" data-a="1.7778">16:9</button>
+        <button type="button" class="chip" id="mtResetCrop">全图</button>
+      </div></div>
+      <div class="mt-row"><label>旋转与翻转</label><div class="chips">
+        <button type="button" class="chip" id="mtRotL">↺ 左转 90°</button>
+        <button type="button" class="chip" id="mtRotR">↻ 右转 90°</button>
+        <button type="button" class="chip" id="mtFlipH">⇄ 水平翻转</button>
+        <button type="button" class="chip" id="mtFlipV">⇅ 垂直翻转</button>
+      </div></div>`;
+    const syncCropUI = () => {
+      const r = $('cropRect');
+      r.style.left = (crop.x * 100) + '%'; r.style.top = (crop.y * 100) + '%';
+      r.style.width = (crop.w * 100) + '%'; r.style.height = (crop.h * 100) + '%';
+      $('cropImg').style.transform = `rotate(${rot}deg) scale(${flipH ? -1 : 1}, ${flipV ? -1 : 1})`;
+    };
+    const applyAspect = a => {
+      aspect = a;
+      if(!a) return syncCropUI();
+      const img = $('cropImg');
+      const imgAr = (img.clientWidth || 1) / Math.max(1, img.clientHeight || 1);
+      let nw = 0.8, nh = (nw * imgAr) / a;
+      if(nh > 0.88){ nh = 0.88; nw = (nh * a) / imgAr; }
+      crop = { x: (1 - nw) / 2, y: (1 - nh) / 2, w: Math.min(1, nw), h: Math.min(1, nh) };
+      syncCropUI();
+    };
+    $('cropImg').onload = syncCropUI;
+    syncCropUI();
+    $('mtAspect').querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+      $('mtAspect').querySelectorAll('[data-a]').forEach(x => x.classList.toggle('on', x === b));
+      applyAspect(parseFloat(b.dataset.a) || 0);
+    });
+    $('mtResetCrop').onclick = () => { crop = {x:0, y:0, w:1, h:1}; rot = 0; flipH = false; flipV = false; syncCropUI(); };
+    $('mtRotL').onclick = () => { rot = (rot + 270) % 360; syncCropUI(); };
+    $('mtRotR').onclick = () => { rot = (rot + 90) % 360; syncCropUI(); };
+    $('mtFlipH').onclick = () => { flipH = !flipH; $('mtFlipH').classList.toggle('on', flipH); syncCropUI(); };
+    $('mtFlipV').onclick = () => { flipV = !flipV; $('mtFlipV').classList.toggle('on', flipV); syncCropUI(); };
+    $('cropRect').onmousedown = e => {
+      e.preventDefault();
+      const stage = $('cropStage').getBoundingClientRect();
+      const resize = e.target.id === 'cropHandle';
+      const sx = e.clientX, sy = e.clientY, oc = {...crop};
+      const onMove = ev => {
+        const dx = (ev.clientX - sx) / Math.max(1, stage.width);
+        const dy = (ev.clientY - sy) / Math.max(1, stage.height);
+        if(resize){
+          crop.w = Math.max(0.08, Math.min(1 - oc.x, oc.w + dx));
+          crop.h = aspect ? Math.min(1 - oc.y, (crop.w * stage.width) / (aspect * stage.height)) : Math.max(0.08, Math.min(1 - oc.y, oc.h + dy));
+        }else{
+          crop.x = Math.max(0, Math.min(1 - oc.w, oc.x + dx));
+          crop.y = Math.max(0, Math.min(1 - oc.h, oc.y + dy));
+        }
+        syncCropUI();
+      };
+      const onUp = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); };
+      window.addEventListener('mousemove', onMove); window.addEventListener('mouseup', onUp);
+    };
+    foot.innerHTML = `<button type="button" id="mtCancel">取消</button><button type="button" id="mtRun" class="primary">另存结果（${targets.length} 份）</button>`;
+    $('mtCancel').onclick = () => dlg.close();
+    $('mtRun').onclick = async () => {
+      const useCrop = (crop.x > 0.005 || crop.y > 0.005 || crop.w < 0.995 || crop.h < 0.995) ? [crop.x, crop.y, crop.w, crop.h] : null;
+      dlg.close();
+      await runQuickBatchTool('transform', targets, {crop:useCrop, rotate:rot, flipH, flipV});
+    };
+  }else if(kind === 'collage'){
+    $('mtTitle').textContent = '拼贴 Collage';
+    const list = targets.slice(0, 16);
+    let layout = list.length <= 3 ? 'row' : 'grid', cols = Math.min(list.length, list.length <= 4 ? 2 : 3), gap = 16, radius = 12, bg = '#ffffff';
+    body.innerHTML = `
+      <div class="mt-preview-box"><canvas id="colCanvas"></canvas></div>
+      <div class="mt-row">
+        <label>排版方式</label>
+        <div class="seg"><button type="button" class="${layout === 'row' ? 'on' : ''}" data-l="row">并排</button><button type="button" class="${layout === 'grid' ? 'on' : ''}" data-l="grid">网格</button></div>
+        <label style="min-width:44px">列数</label><input id="colCols" type="range" min="2" max="5" value="${cols}" style="width:86px"><strong id="colColsV" class="tnum">${cols}</strong>
+        <label style="min-width:44px">间距</label><input id="colGap" type="range" min="0" max="48" step="4" value="${gap}" style="width:86px"><strong id="colGapV" class="tnum">${gap}</strong>
+      </div>
+      <div class="mt-row">
+        <label>底色与圆角</label>
+        <div class="chips" id="colBg">
+          <button type="button" class="chip on" data-bg="#ffffff">纯白</button>
+          <button type="button" class="chip" data-bg="#f2f3f5">浅灰</button>
+          <button type="button" class="chip" data-bg="#141519">深灰</button>
+          <button type="button" class="chip" data-bg="transparent">透明</button>
+        </div>
+        <label style="min-width:44px">圆角</label><input id="colRad" type="range" min="0" max="36" step="4" value="${radius}" style="width:86px"><strong id="colRadV" class="tnum">${radius}</strong>
+      </div>`;
+    const imgs = [];
+    const drawCollage = (outScale = 1) => {
+      const c = $('colCanvas');
+      if(!imgs.length) return c;
+      const cell = 420 * outScale, g = gap * outScale, r = radius * outScale, pad = g;
+      const effCols = layout === 'row' ? imgs.length : Math.min(cols, imgs.length);
+      const rows = Math.ceil(imgs.length / effCols);
+      c.width = pad * 2 + effCols * cell + (effCols - 1) * g;
+      c.height = pad * 2 + rows * cell + (rows - 1) * g;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      if(bg !== 'transparent'){ ctx.fillStyle = bg; ctx.fillRect(0, 0, c.width, c.height); }
+      imgs.forEach((im, i) => {
+        const cx = i % effCols, cy = Math.floor(i / effCols);
+        const x = pad + cx * (cell + g), y = pad + cy * (cell + g);
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, y, cell, cell, r);
+        ctx.clip();
+        const iw = im.naturalWidth || cell, ih = im.naturalHeight || cell;
+        const sc = Math.max(cell / iw, cell / ih);
+        const dw = iw * sc, dh = ih * sc;
+        ctx.drawImage(im, x + (cell - dw) / 2, y + (cell - dh) / 2, dw, dh);
+        ctx.restore();
+      });
+      return c;
+    };
+    Promise.all(list.map(a => new Promise(res => {
+      const im = new Image();im.src = previewURL(a);im.onload = () => res(im);im.onerror = () => res(im);
+    }))).then(loaded => { imgs.push(...loaded); drawCollage(1); });
+    body.querySelectorAll('[data-l]').forEach(b => b.onclick = () => {
+      layout = b.dataset.l;
+      body.querySelectorAll('[data-l]').forEach(x => x.classList.toggle('on', x === b));
+      drawCollage(1);
+    });
+    $('colCols').oninput = e => { cols = +e.target.value; $('colColsV').textContent = cols; drawCollage(1); };
+    $('colGap').oninput = e => { gap = +e.target.value; $('colGapV').textContent = gap; drawCollage(1); };
+    $('colRad').oninput = e => { radius = +e.target.value; $('colRadV').textContent = radius; drawCollage(1); };
+    $('colBg').querySelectorAll('[data-bg]').forEach(b => b.onclick = () => {
+      bg = b.dataset.bg;
+      $('colBg').querySelectorAll('[data-bg]').forEach(x => x.classList.toggle('on', x === b));
+      drawCollage(1);
+    });
+    foot.innerHTML = `<button type="button" id="mtCancel">取消</button>
+      <button type="button" id="colCopy">复制剪贴板</button>
+      <button type="button" id="colExport">导出 PNG</button>
+      <button type="button" id="colSaveVault" class="primary">存回当前库</button>`;
+    $('mtCancel').onclick = () => dlg.close();
+    $('colCopy').onclick = async () => {
+      const dataUrl = drawCollage(1.5).toDataURL('image/png');
+      await window.studio.copyDataUrlImage(dataUrl);
+      toast('拼贴图已复制到剪贴板');
+    };
+    $('colExport').onclick = async () => {
+      const dataUrl = drawCollage(2).toDataURL('image/png');
+      const saved = await window.studio.savePngDataUrl(dataUrl, `${vault?.name || 'PhotoStudio'}-拼贴.png`);
+      if(saved) toast('高清拼贴已导出：' + saved);
+    };
+    $('colSaveVault').onclick = async () => {
+      const dataUrl = drawCollage(1.5).toDataURL('image/png');
+      const r = await window.studio.saveImageToVault(vault.id, dataUrl, '', F.series.size === 1 ? [...F.series][0] : '');
+      dlg.close();
+      toast('拼贴图已存回当前库：' + r.name);
+      await fetchVaultData(true);
+    };
+  }
+  dlg.showModal();
+}

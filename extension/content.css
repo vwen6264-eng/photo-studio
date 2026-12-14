@@ -1,0 +1,57 @@
+.ps-hover-save{position:absolute;z-index:2147483640;display:none;border:0;border-radius:999px;padding:5px 11px;background:rgba(18,20,28,.86);color:#fff;font:600 12px/1.2 "Microsoft YaHei UI",system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.28);backdrop-filter:blur(6px)}
+.ps-hover-save:hover{background:#2d7ec9}
+.ps-ext-toast{position:fixed;bottom:24px;right:24px;z-index:2147483647;padding:8px 15px;border-radius:999px;background:#fff;color:#141416;border:1px solid rgba(0,0,0,.09);font:500 12.5px/1.4 "Microsoft YaHei UI",system-ui,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.18);display:flex;align-items:center;gap:7px}
+.ps-ext-toast::before{content:"";width:7px;height:7px;border-radius:50%;background:#22b573}
+.ps-ext-toast.err{background:#c2414b;color:#fff;border-color:transparent}
+.ps-ext-toast.err::before{background:#fff}
+
+/* 1. 拖到窗口边缘滑出投放区（Drag to window's edge） */
+.ps-edge-dock{
+  position:fixed;top:50%;right:14px;transform:translate(120%,-50%);
+  width:214px;z-index:2147483646;padding:12px;border-radius:16px;
+  background:rgba(255,255,255,.97);color:#141416;border:1px solid rgba(0,0,0,.1);
+  box-shadow:0 18px 46px rgba(0,0,0,.22);font:12px/1.4 "Microsoft YaHei UI",system-ui,sans-serif;
+  transition:transform .18s cubic-bezier(.2,.8,.2,1);pointer-events:auto;
+}
+.ps-edge-dock.open{transform:translate(0,-50%)}
+.ps-edge-head{font-size:11px;color:#6b7280;margin-bottom:8px;display:flex;align-items:center;gap:6px;font-weight:600}
+.ps-edge-main{
+  border:1.5px dashed #34c38f;border-radius:12px;background:#eefbf5;color:#157f59;
+  padding:18px 10px;text-align:center;font-weight:600;font-size:13px;margin-bottom:10px;
+  transition:background .12s,transform .12s;
+}
+.ps-edge-main.over{background:#d6f5e6;transform:scale(1.02)}
+.ps-edge-sub{font-size:11px;color:#888;margin:4px 0 6px}
+.ps-edge-folder{
+  display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:8px;
+  background:#f5f6f8;color:#222;margin-bottom:5px;border:1px solid transparent;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.ps-edge-folder.over{background:#e7f3ff;border-color:#3b82f6;color:#1d4ed8}
+
+/* 2. 网页区域截图遮罩（Ctrl+A） */
+.ps-cap-mask{position:fixed;inset:0;z-index:2147483646;cursor:crosshair;background:rgba(0,0,0,.38)}
+.ps-cap-box{position:fixed;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.42),0 0 0 1px rgba(0,0,0,.5);pointer-events:none}
+.ps-cap-dim{position:fixed;padding:2px 7px;border-radius:6px;background:rgba(16,16,20,.88);color:#fff;font:11px Consolas,monospace;pointer-events:none;z-index:2147483647}
+.ps-cap-bar{position:fixed;display:flex;gap:6px;padding:5px;border-radius:10px;background:#fff;box-shadow:0 10px 26px rgba(0,0,0,.28);z-index:2147483647}
+.ps-cap-bar button{border:0;border-radius:7px;padding:6px 12px;font:600 12px/1.2 "Microsoft YaHei UI",sans-serif;cursor:pointer;background:#f1f2f5;color:#222}
+.ps-cap-bar button.primary{background:#111;color:#fff}
+
+/* 3. 多选 / 整板批量采集栏 */
+.ps-batch-bar{
+  position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:2147483646;
+  display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:999px;
+  background:rgba(18,18,22,.94);color:#fff;box-shadow:0 12px 32px rgba(0,0,0,.32);
+  font:12.5px/1.3 "Microsoft YaHei UI",sans-serif;
+}
+.ps-batch-bar button{border:0;border-radius:999px;padding:5px 12px;font:600 12px "Microsoft YaHei UI",sans-serif;cursor:pointer;background:rgba(255,255,255,.15);color:#fff}
+.ps-batch-bar button.primary{background:#34c38f;color:#0b2b1e}
+img.ps-picked{outline:3px solid #34c38f!important;outline-offset:-3px!important;filter:brightness(1.04)}
+
+/* 4. 站点帖子行内保存按钮（X / 小红书） */
+.ps-post-btn{
+  display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(128,128,128,.28);
+  border-radius:999px;padding:3px 9px;margin:0 4px;background:transparent;color:inherit;
+  font:500 11.5px/1.2 "Microsoft YaHei UI",sans-serif;cursor:pointer;opacity:.82;
+}
+.ps-post-btn:hover{opacity:1;border-color:#34c38f;color:#157f59;background:rgba(52,195,143,.1)}

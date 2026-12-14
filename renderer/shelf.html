@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Photo Studio 顶部搁板</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;user-select:none}
+  html,body{width:100%;height:100%;background:transparent;overflow:hidden;font:12px/1.35 "Microsoft YaHei UI","Segoe UI",sans-serif;color:#ececf0;-webkit-font-smoothing:antialiased}
+
+  /* 收起态：纯黑微弧刘海条 */
+  .notch-lip{
+    position:fixed;top:0;left:50%;transform:translateX(-50%);
+    width:156px;height:9px;border-radius:0 0 10px 10px;
+    background:#050506;
+    box-shadow:0 4px 12px rgba(0,0,0,.45);
+    display:flex;align-items:center;justify-content:center;cursor:pointer;
+    transition:opacity .14s;
+  }
+  .notch-lip::after{content:"";width:38px;height:2.5px;border-radius:2px;background:rgba(255,255,255,.28)}
+  body.expanded .notch-lip{opacity:0;pointer-events:none}
+
+  /* 展开态：纯黑大圆角宽幅刘海搁板（支持自定义背景色） */
+  .shelf{
+    position:fixed;top:0;left:50%;transform:translateX(-50%);
+    width:calc(100vw - 12px);
+    background:var(--shelf-bg,#050506);
+    border:1px solid rgba(255,255,255,.07);border-top:none;
+    border-radius:0 0 28px 28px;
+    padding:12px 24px 18px;
+    box-shadow:0 22px 58px rgba(0,0,0,.7);
+    display:none;flex-direction:column;gap:14px;
+  }
+  body.light-shelf .shelf{color:#18181b;border-color:rgba(0,0,0,.1);box-shadow:0 18px 46px rgba(0,0,0,.22)}
+  body.light-shelf .brand,body.light-shelf .brand .vname{color:#18181b}
+  body.light-shelf .brand svg,body.light-shelf .icon-btn{stroke:#3f3f46;color:#52525b}
+  body.light-shelf .act{background:rgba(0,0,0,.055);color:#27272a;border-color:rgba(0,0,0,.06)}
+  body.light-shelf .act:hover{background:rgba(0,0,0,.11);color:#09090b}
+  body.light-shelf .act svg{stroke:#27272a}
+  body.light-shelf .pill-tag{background:rgba(0,0,0,.08);color:#18181b}
+  body.light-shelf .meta-right,body.light-shelf .target-wrap select,body.light-shelf .all-btn{color:#3f3f46}
+  body.light-shelf .thumb{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.08)}
+  body.light-shelf .subpanel{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.09);color:#18181b}
+  body.light-shelf .subpanel button.ghost{background:rgba(0,0,0,.08);color:#27272a}
+  .notch-lip{background:var(--shelf-bg,#050506)}
+  body.expanded .shelf{display:flex}
+  .shelf.dragover{border-color:#4fa3ff;box-shadow:0 0 0 2px rgba(79,163,255,.5),0 20px 54px rgba(0,0,0,.68)}
+
+  /* 第 1 行：顶栏（左库名，右 3 个极简线框图标） */
+  .top-row{display:flex;align-items:center;justify-content:space-between;height:24px}
+  .brand{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:#e6e6ea;letter-spacing:.01em}
+  .brand svg{width:14px;height:14px;stroke:#c8c8d0;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
+  .brand .sep{color:#66666e;margin:0 1px}
+  .brand .vname{color:#c8c8d0;font-weight:400}
+  .top-btns{display:flex;align-items:center;gap:6px}
+  .icon-btn{
+    width:26px;height:26px;border-radius:7px;border:none;background:transparent;
+    color:#8e8e96;cursor:pointer;display:grid;place-items:center;transition:background .12s,color .12s;
+  }
+  .icon-btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .icon-btn:hover{background:rgba(255,255,255,.09);color:#f2f2f6}
+  .icon-btn.on{background:rgba(255,255,255,.15);color:#fff}
+
+  /* 第 2 行：大圆角深灰功能磁贴 */
+  .actions{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+  .act{
+    height:68px;border-radius:15px;border:1px solid rgba(255,255,255,.04);
+    background:#151517;color:#d0d0d6;cursor:pointer;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+    font-size:12px;font-weight:400;transition:background .12s,color .12s,transform .1s;
+  }
+  .act:hover{background:#212125;color:#fff}
+  .act:active{transform:scale(.97)}
+  .act svg{width:19px;height:19px;stroke:#e4e4ea;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+  /* 第 3 行：近期收集胶囊 + 圆图标 | 收集到下拉 + 全部 › */
+  .meta-row{display:flex;align-items:center;justify-content:space-between;gap:10px;height:28px}
+  .meta-left{display:flex;align-items:center;gap:8px}
+  .pill-tag{
+    background:#1c1c1f;padding:5px 13px;border-radius:999px;
+    color:#ededf2;font-size:12px;font-weight:500;letter-spacing:.01em;
+  }
+  .circle-btn{
+    width:24px;height:24px;border-radius:50%;border:1px solid rgba(255,255,255,.14);
+    background:transparent;color:#a0a0a8;cursor:pointer;display:grid;place-items:center;
+    transition:background .12s,color .12s,border-color .12s;
+  }
+  .circle-btn.plain{border-color:transparent}
+  .circle-btn:hover{background:rgba(255,255,255,.1);color:#fff}
+  .circle-btn svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+  .meta-right{display:flex;align-items:center;gap:10px;font-size:12px;color:#8e8e96}
+  .target-wrap{display:inline-flex;align-items:center;gap:4px}
+  .target-wrap select{
+    appearance:none;-webkit-appearance:none;background:transparent;color:#d6d6dc;
+    border:none;font:inherit;cursor:pointer;outline:none;padding:2px 4px;border-radius:6px;
+    max-width:160px;text-overflow:ellipsis;
+  }
+  .target-wrap select:hover{background:rgba(255,255,255,.08);color:#fff}
+  .target-wrap select option{background:#141416;color:#f0f0f5}
+  .caret{font-size:10px;color:#787882;pointer-events:none;margin-left:-3px}
+  .all-btn{background:none;border:none;color:#a6a6b0;cursor:pointer;font-size:12px;padding:2px 4px;border-radius:6px}
+  .all-btn:hover{color:#fff;background:rgba(255,255,255,.08)}
+
+  /* 第 4 行：近期收集完整图片并排平铺（无底部文件名，紧凑无黑缝） */
+  .strip{
+    display:flex;gap:12px;overflow-x:auto;padding:2px 2px 4px;min-height:164px;align-items:center;
+    -webkit-mask-image:linear-gradient(to right,#000 0%,#000 94%,transparent 100%);
+    mask-image:linear-gradient(to right,#000 0%,#000 94%,transparent 100%);
+  }
+  .strip::-webkit-scrollbar{height:0}
+  .card{flex:0 0 156px;width:156px;min-width:156px;overflow:hidden;cursor:grab;position:relative}
+  .card:active{cursor:grabbing}
+  .card.sel .thumb{border-color:#3478f6;box-shadow:0 0 0 2px #3478f6}
+  .card-del{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(15,15,18,.78);color:#fff;font-size:11px;cursor:pointer;opacity:0;transition:opacity .12s;display:grid;place-items:center}
+  .card:hover .card-del,.card.sel .card-del{opacity:1}
+  .card-del:hover{background:#ef4444}
+  .bg-dot{width:20px;height:20px;border-radius:50%!important;padding:0!important;border:2px solid rgba(255,255,255,.35)!important;cursor:pointer}
+  .bg-dot.on{border-color:#3478f6!important;box-shadow:0 0 0 2px rgba(52,120,246,.45)}
+  .thumb{
+    width:156px;height:156px;border-radius:15px;overflow:hidden;
+    background:#141417;border:1px solid rgba(255,255,255,.07);padding:6px;
+    display:flex;align-items:center;justify-content:center;
+    transition:transform .14s,border-color .14s,background .14s;
+  }
+  .card:hover .thumb{transform:translateY(-2px);border-color:rgba(255,255,255,.26);background:#1b1b20}
+  .thumb img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:9px;display:block;pointer-events:none}
+  .empty{color:#6f6f78;font-size:12px;margin:auto}
+
+  /* 轻量折叠子面板（链接 / 窗口 / 搜图过滤 / 快捷键设置） */
+  .subpanel{
+    background:#141416;border:1px solid rgba(255,255,255,.09);
+    border-radius:12px;padding:8px 10px;display:none;align-items:center;gap:8px;flex-wrap:wrap;
+  }
+  .subpanel.open{display:flex}
+  .subpanel input{
+    flex:1;min-width:180px;background:#0a0a0c;border:1px solid rgba(255,255,255,.14);
+    color:#fff;border-radius:8px;padding:5px 9px;font-size:12px;outline:none;
+  }
+  .subpanel button{
+    background:#f2f2f5;color:#0b0b0c;border:none;border-radius:8px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer;
+  }
+  .subpanel button.ghost{background:rgba(255,255,255,.1);color:#d8d8de;font-weight:400}
+  .win-chip{
+    background:rgba(255,255,255,.08)!important;color:#eaeaf0!important;font-weight:400!important;
+    max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .win-chip:hover{background:rgba(255,255,255,.16)!important}
+  .toast{
+    position:fixed;bottom:10px;left:50%;transform:translateX(-50%);
+    background:#1f2937;color:#fff;padding:5px 13px;border-radius:999px;font-size:11.5px;
+    border:1px solid rgba(255,255,255,.14);display:none;z-index:20;
+  }
+</style>
+</head>
+<body>
+<div class="notch-lip" id="lip" title="悬停或拖入文件展开 Photo Studio 刘海搁板"></div>
+
+<div class="shelf" id="shelf">
+  <!-- 第 1 行：顶栏 -->
+  <div class="top-row">
+    <div class="brand">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 14h6"/></svg>
+      <span>Photo Studio</span>
+      <span class="sep">·</span>
+      <span class="vname" id="brandVault">素材库</span>
+    </div>
+    <div class="top-btns">
+      <button class="icon-btn" id="pinBtn" title="钉住搁板（不自动收起）">
+        <svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 01-1.11 1.79l-1.78.9A2 2 0 005 15.24V16h14v-.76a2 2 0 00-1.11-1.79l-1.78-.9A2 2 0 0115 10.76V7a1 1 0 011-1 2 2 0 000-4H8a2 2 0 000 4 1 1 0 011 1z"/></svg>
+      </button>
+      <button class="icon-btn" id="mainBtn" title="打开 Photo Studio 主窗口">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 15l6-6M10 9h5v5"/></svg>
+      </button>
+      <button class="icon-btn" id="cfgBtn" title="截图快捷键设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 110 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- 第 2 行：功能磁贴 -->
+  <div class="actions">
+    <button class="act" id="btnArea" title="框选区域截图（Ctrl+A）">
+      <svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 002 2h14"/><path d="M18 22V8a2 2 0 00-2-2H2"/></svg>
+      <span>区域</span>
+    </button>
+    <button class="act" id="btnWin" title="选择并截取应用窗口">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 9v11"/></svg>
+      <span>窗口</span>
+    </button>
+    <button class="act" id="btnFull" title="立即截取全屏并入库">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 8h2v2M9 16H7v-2M17 8l-3 3M7 16l3-3"/></svg>
+      <span>全屏</span>
+    </button>
+    <button class="act" id="btnLink" title="输入图片链接收藏">
+      <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
+      <span>链接</span>
+    </button>
+    <button class="act" id="btnPaste" title="粘贴剪贴板图片或链接直接入库">
+      <svg viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M12 11v6M9 14h6"/></svg>
+      <span>粘贴</span>
+    </button>
+    <button class="act" id="btnUpload" title="选择本地文件导入">
+      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <span>上传</span>
+    </button>
+  </div>
+
+  <!-- 动态子面板（窗口选择 / 链接输入 / 近期搜索 / 快捷键设置） -->
+  <div class="subpanel" id="subPanel"></div>
+
+  <!-- 第 3 行：近期收集 + 目标文件夹 + 全部 -->
+  <div class="meta-row">
+    <div class="meta-left">
+      <span class="pill-tag">近期收集</span>
+      <button class="circle-btn" id="quickAddBtn" title="快速上传文件">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="circle-btn plain" id="quickSearchBtn" title="在近期收集中筛选">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      </button>
+    </div>
+    <div class="meta-right">
+      <span class="target-wrap">
+        <span>收集到:</span>
+        <select id="vaultSel" title="切换目标素材库"></select><span class="caret">▾</span>
+        <select id="folderSel" title="选择目标子文件夹"></select><span class="caret">▾</span>
+      </span>
+      <button class="all-btn" id="allBtn">全部 ›</button>
+    </div>
+  </div>
+
+  <!-- 第 4 行：近期收集缩略图横条 -->
+  <div class="strip" id="strip"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let expanded = false, pinned = false, hideTimer = null, state = null, subMode = '', filterQ = '', selectedId = '';
+
+const SHELF_THEMES = [
+  { id: 'black', label: '纯黑', bg: '#050506', light: false },
+  { id: 'slate', label: '深灰', bg: '#1c1d22', light: false },
+  { id: 'navy', label: '深海蓝', bg: '#0f172a', light: false },
+  { id: 'glass', label: '半透黑', bg: 'rgba(14,16,22,0.82)', light: false },
+  { id: 'white', label: '极简白', bg: '#f6f7f9', light: true }
+];
+function applyShelfBg(bg, isLight) {
+  document.documentElement.style.setProperty('--shelf-bg', bg);
+  document.body.classList.toggle('light-shelf', !!isLight);
+  try { localStorage.setItem('ps.shelfBg', JSON.stringify({ bg, light: !!isLight })); } catch {}
+}
+try {
+  const savedBg = JSON.parse(localStorage.getItem('ps.shelfBg') || 'null');
+  if (savedBg?.bg) applyShelfBg(savedBg.bg, savedBg.light);
+} catch {}
+
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(t._t);
+  t._t = setTimeout(() => { t.style.display = 'none'; }, 2200);
+}
+
+function openShelf() {
+  clearTimeout(hideTimer);
+  if (!expanded) {
+    expanded = true;
+    document.body.classList.add('expanded');
+    window.shelfApi.expand();
+    refreshState();
+  }
+}
+
+function scheduleCollapse(delay = 280) {
+  if (pinned || subMode) return;
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => {
+    if (pinned || subMode) return;
+    expanded = false;
+    document.body.classList.remove('expanded');
+    window.shelfApi.collapse();
+  }, delay);
+}
+
+$('lip').addEventListener('mouseenter', openShelf);
+$('lip').addEventListener('click', openShelf);
+$('shelf').addEventListener('mouseenter', () => clearTimeout(hideTimer));
+$('shelf').addEventListener('mouseleave', () => scheduleCollapse(280));
+$('strip').addEventListener('wheel', e => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); $('strip').scrollLeft += e.deltaY; }
+}, { passive: false });
+
+window.addEventListener('dragenter', e => { e.preventDefault(); openShelf(); $('shelf').classList.add('dragover'); });
+window.addEventListener('dragover', e => { e.preventDefault(); });
+window.addEventListener('dragleave', e => { if (e.relatedTarget === null) $('shelf').classList.remove('dragover'); });
+window.addEventListener('drop', async e => {
+  e.preventDefault();
+  $('shelf').classList.remove('dragover');
+  const files = [...(e.dataTransfer?.files || [])].map(f => window.shelfApi.getPathForFile(f)).filter(Boolean);
+  if (!files.length) return;
+  try {
+    const r = await window.shelfApi.importDrop(files);
+    toast(`已收集 ${r.count} 份素材到「${r.vaultName}」`);
+    refreshState();
+  } catch (err) { toast('导入失败：' + err.message); }
+});
+
+function renderStrip() {
+  const strip = $('strip');
+  strip.innerHTML = '';
+  let items = state?.recent || [];
+  if (filterQ) items = items.filter(it => it.name.toLowerCase().includes(filterQ));
+  if (!items.length) {
+    strip.innerHTML = '<div class="empty">暂无近期素材，截图或拖入文件到顶部刘海即可收集</div>';
+    return;
+  }
+  for (const it of items) {
+    const card = document.createElement('div');
+    card.className = 'card' + (it.id === selectedId ? ' sel' : '');
+    card.draggable = true;
+    card.title = `${it.name}\n单击选中（按 Delete 删除）· 双击定位 · 按住拖入情绪画布 / AI / PS`;
+    card.innerHTML = `<div class="thumb">${it.thumb ? `<img src="${it.thumb}" alt="">` : `<span>${it.ext.toUpperCase()}</span>`}</div><button type="button" class="card-del" title="删除到回收站 (Delete)">✕</button>`;
+    card.querySelector('.card-del').onclick = e => { e.stopPropagation(); deleteCard(it); };
+    card.addEventListener('dragstart', e => {
+      e.preventDefault();
+      window.shelfApi.startDrag(state.targetVault, [it.id]);
+    });
+    card.addEventListener('click', () => {
+      selectedId = it.id;
+      strip.querySelectorAll('.card').forEach(c => c.classList.remove('sel'));
+      card.classList.add('sel');
+    });
+    card.addEventListener('dblclick', () => window.shelfApi.focusMain(it.id));
+    strip.append(card);
+  }
+}
+
+async function deleteCard(it) {
+  if (!it || !state) return;
+  try {
+    await window.shelfApi.trash(state.targetVault, it.id);
+    if (selectedId === it.id) selectedId = '';
+    toast(`已移入回收站：${it.name}`);
+    refreshState();
+  } catch (e) { toast('删除失败：' + e.message); }
+}
+
+document.addEventListener('keydown', e => {
+  if (!expanded || !selectedId) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    const it = (state?.recent || []).find(x => x.id === selectedId);
+    if (it) deleteCard(it);
+  }
+});
+
+async function refreshState() {
+  state = await window.shelfApi.getState();
+  if (!state) return;
+  const curV = state.vaults.find(v => v.id === state.targetVault) || state.vaults[0];
+  $('brandVault').textContent = curV ? curV.name : '素材库';
+  const scLabel = state.shortcut === 'CommandOrControl+A' ? 'Ctrl+A' : state.shortcut === 'off' ? '已关闭' : state.shortcut;
+  $('btnArea').title = `框选区域截图（${scLabel}）`;
+
+  $('vaultSel').innerHTML = state.vaults.map(v => `<option value="${v.id}"${v.id === state.targetVault ? ' selected' : ''}>${v.name}</option>`).join('');
+  const folders = state.folders || [];
+  $('folderSel').innerHTML = `<option value="">无文件夹</option>` + folders.map(f => `<option value="${f.replace(/"/g, '&quot;')}"${f === state.targetFolder ? ' selected' : ''}>${f}</option>`).join('');
+  renderStrip();
+}
+
+$('vaultSel').onchange = async () => {
+  await window.shelfApi.setTarget($('vaultSel').value, '');
+  refreshState();
+};
+$('folderSel').onchange = async () => {
+  await window.shelfApi.setTarget($('vaultSel').value, $('folderSel').value);
+  refreshState();
+};
+$('pinBtn').onclick = () => {
+  pinned = !pinned;
+  $('pinBtn').classList.toggle('on', pinned);
+  window.shelfApi.setPinned(pinned);
+};
+$('mainBtn').onclick = () => window.shelfApi.focusMain('');
+$('allBtn').onclick = () => window.shelfApi.focusMain('');
+
+function closeSub() { subMode = ''; filterQ = ''; $('subPanel').classList.remove('open'); $('subPanel').innerHTML = ''; window.shelfApi.expand(false); renderStrip(); }
+function openSub(mode) { subMode = mode; $('subPanel').classList.add('open'); window.shelfApi.expand(true); }
+
+$('btnArea').onclick = () => { closeSub(); window.shelfApi.captureArea(); };
+$('btnFull').onclick = async () => {
+  closeSub();
+  try {
+    const r = await window.shelfApi.captureFullscreen();
+    if (r?.ok) { toast('全屏截图已保存到「' + r.vaultName + '」'); refreshState(); }
+  } catch (e) { toast('全屏截图失败：' + e.message); }
+};
+$('btnWin').onclick = async () => {
+  if (subMode === 'win') return closeSub();
+  openSub('win');
+  const sp = $('subPanel');
+  sp.innerHTML = '<span style="color:#999">正在读取已打开的窗口…</span>';
+  const wins = await window.shelfApi.listWindows();
+  sp.innerHTML = '';
+  if (!wins.length) { sp.innerHTML = '<span style="color:#999">未检测到其他窗口</span>'; return; }
+  for (const w of wins.slice(0, 8)) {
+    const b = document.createElement('button');
+    b.className = 'win-chip'; b.textContent = w.name; b.title = w.name;
+    b.onclick = async () => {
+      closeSub();
+      try {
+        const r = await window.shelfApi.captureWindow(w.id);
+        if (r?.ok) { toast('窗口截图已保存：' + r.name); refreshState(); }
+      } catch (e) { toast('截取窗口失败：' + e.message); }
+    };
+    sp.append(b);
+  }
+  const c = document.createElement('button'); c.className = 'ghost'; c.textContent = '取消'; c.onclick = closeSub;
+  sp.append(c);
+};
+$('btnLink').onclick = () => {
+  if (subMode === 'link') return closeSub();
+  openSub('link');
+  const sp = $('subPanel');
+  sp.innerHTML = `<input id="urlIn" placeholder="粘贴图片直链（https://…）"><button id="urlGo">保存</button><button class="ghost" id="urlNo">取消</button>`;
+  $('urlIn').focus();
+  $('urlNo').onclick = closeSub;
+  const go = async () => {
+    const u = $('urlIn').value.trim();
+    if (!u) return;
+    try {
+      const r = await window.shelfApi.collectUrl(u);
+      toast('已保存链接图片：' + r.name);
+      closeSub(); refreshState();
+    } catch (e) { toast('下载失败：' + e.message); }
+  };
+  $('urlGo').onclick = go;
+  $('urlIn').onkeydown = e => { if (e.key === 'Enter') go(); if (e.key === 'Escape') closeSub(); };
+};
+$('btnPaste').onclick = async () => {
+  closeSub();
+  try {
+    const r = await window.shelfApi.pasteClipboard();
+    toast(r.msg || '已从剪贴板收集');
+    refreshState();
+  } catch (e) { toast(e.message || '剪贴板里没有图片或图片链接'); }
+};
+const doUpload = async () => {
+  closeSub();
+  try {
+    const r = await window.shelfApi.uploadFiles();
+    if (r?.count) { toast(`已导入 ${r.count} 份素材`); refreshState(); }
+  } catch (e) { toast('导入失败：' + e.message); }
+};
+$('btnUpload').onclick = doUpload;
+$('quickAddBtn').onclick = doUpload;
+$('quickSearchBtn').onclick = () => {
+  if (subMode === 'search') return closeSub();
+  openSub('search');
+  const sp = $('subPanel');
+  sp.innerHTML = `<input id="shelfQ" placeholder="筛选近期收集的文件名…"><button class="ghost" id="qClose">关闭</button>`;
+  $('shelfQ').focus();
+  $('shelfQ').oninput = e => { filterQ = e.target.value.trim().toLowerCase(); renderStrip(); };
+  $('shelfQ').onkeydown = e => { if (e.key === 'Escape') closeSub(); };
+  $('qClose').onclick = closeSub;
+};
+$('cfgBtn').onclick = () => {
+  if (subMode === 'cfg') return closeSub();
+  openSub('cfg');
+  const cur = state?.shortcut || 'CommandOrControl+A';
+  const curBg = getComputedStyle(document.documentElement).getPropertyValue('--shelf-bg').trim() || '#050506';
+  const sp = $('subPanel');
+  sp.innerHTML = `<span style="color:#aaa">截图热键：</span>
+    <button class="${cur === 'CommandOrControl+A' ? '' : 'ghost'}" data-sc="CommandOrControl+A">Ctrl+A</button>
+    <button class="${cur === 'Alt+Shift+A' ? '' : 'ghost'}" data-sc="Alt+Shift+A">Alt+Shift+A</button>
+    <button class="${cur === 'Alt+A' ? '' : 'ghost'}" data-sc="Alt+A">Alt+A</button>
+    <button class="${cur === 'off' ? '' : 'ghost'}" data-sc="off">关闭</button>
+    <span style="color:#aaa;margin-left:8px">刘海背景色：</span>
+    ${SHELF_THEMES.map(t => `<button class="bg-dot${curBg === t.bg ? ' on' : ''}" data-bg="${t.bg}" data-light="${t.light ? '1' : '0'}" style="background:${t.bg}" title="${t.label}"></button>`).join('')}
+    <input type="color" id="shelfCustomBg" value="#050506" title="自定义背景色" style="width:24px;height:24px;padding:0;border:0;background:transparent;cursor:pointer;min-width:24px;flex:none">
+    <button class="ghost" id="cfgClose" style="margin-left:auto">完成</button>`;
+  sp.querySelectorAll('[data-sc]').forEach(b => b.onclick = async () => {
+    const r = await window.shelfApi.setShortcut(b.dataset.sc);
+    toast(r.ok ? `区域截图热键已设为：${b.textContent}` : (r.error || '快捷键冲突'));
+    closeSub(); refreshState();
+  });
+  sp.querySelectorAll('[data-bg]').forEach(b => b.onclick = () => {
+    applyShelfBg(b.dataset.bg, b.dataset.light === '1');
+    sp.querySelectorAll('[data-bg]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('shelfCustomBg').oninput = e => {
+    const hex = e.target.value;
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), bl = parseInt(hex.slice(5, 7), 16);
+    const luma = 0.299 * r + 0.587 * g + 0.114 * bl;
+    applyShelfBg(hex, luma > 170);
+  };
+  $('cfgClose').onclick = closeSub;
+};
+
+window.shelfApi.onRefresh(() => { if (expanded) refreshState(); });
+</script>
+</body>
+</html>

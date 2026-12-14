@@ -3,7 +3,7 @@
   "name": "通用素材库",
   "badge": "LIB",
   "dataDir": ".photo-studio",
-  "fileTypes": ["png","jpg","jpeg","webp","gif","bmp","tif","tiff","psd","ai","eps","pdf"],
+  "fileTypes": ["png","jpg","jpeg","webp","gif","bmp","tif","tiff","psd","ai","eps","pdf","html","htm","pptx"],
   "sourceLabel": "文件夹",
   "sourceRename": {},
   "primaryFacet": {

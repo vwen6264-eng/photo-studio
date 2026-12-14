@@ -3,7 +3,7 @@
   "name": "迪士尼角色素材",
   "badge": "IP",
   "dataDir": "workbench",
-  "fileTypes": ["ai","eps","pdf","psd","png","jpg","jpeg","webp","gif","bmp","tif","tiff","pptx","xlsx"],
+  "fileTypes": ["ai","eps","pdf","psd","png","jpg","jpeg","webp","gif","bmp","tif","tiff","pptx","xlsx","html","htm"],
   "sourceLabel": "系列文件夹",
   "sourceRename": {
     "7玛丽猫": "玛丽猫",

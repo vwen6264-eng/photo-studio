@@ -1,5 +1,7 @@
 node_modules/
 dist/
+models/
+**/__pycache__/
 shot-*.png
 *.log
 .DS_Store

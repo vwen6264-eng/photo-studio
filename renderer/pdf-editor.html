@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PDF 批注与页面管理 — Photo Studio</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1b1f; color: #e5e7eb; font-family: "Microsoft YaHei", system-ui, sans-serif; }
+  .topbar {
+    height: 48px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px; background: #131417; border-bottom: 1px solid #2a2c33; gap: 10px;
+  }
+  .tb-group { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+  .doc-title { font-size: 13px; font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status { font-size: 12px; color: #9ca3af; }
+  .btn {
+    height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid #32353f;
+    background: #23252c; color: #e5e7eb; font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  }
+  .btn:hover { background: #2d3039; border-color: #4b5060; }
+  .btn.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .btn.primary:hover { background: #1d4ed8; }
+  .btn.danger:hover { background: #7f1d1d; border-color: #b91c1c; }
+  .sep { width: 1px; height: 20px; background: #2f323b; margin: 0 2px; }
+  input[type="color"] { width: 28px; height: 28px; border: 1px solid #3a3d48; border-radius: 6px; background: transparent; cursor: pointer; padding: 2px; }
+  select { height: 30px; background: #23252c; color: #e5e7eb; border: 1px solid #32353f; border-radius: 6px; padding: 0 6px; font-size: 12px; }
+
+  .main { display: flex; height: calc(100% - 48px); }
+  .sidebar {
+    width: 210px; background: #15161a; border-right: 1px solid #2a2c33;
+    display: flex; flex-direction: column;
+  }
+  .side-head {
+    padding: 10px; border-bottom: 1px solid #262830; display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .side-head .btn { flex: 1; justify-content: center; font-size: 11px; height: 26px; padding: 0 6px; }
+  .thumbs { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .thumb-item {
+    border: 2px solid transparent; border-radius: 8px; padding: 6px; background: #1e2026;
+    cursor: pointer; text-align: center; transition: border-color .15s;
+  }
+  .thumb-item.active { border-color: #3b82f6; background: #222634; }
+  .thumb-item canvas { max-width: 100%; height: auto; display: block; margin: 0 auto 4px; background: #fff; border-radius: 3px; }
+  .thumb-meta { font-size: 11px; color: #9ca3af; }
+
+  .stage {
+    flex: 1; overflow: auto; display: flex; justify-content: center; align-items: flex-start;
+    padding: 24px; background: #22242a;
+  }
+  .page-wrap {
+    position: relative; box-shadow: 0 10px 36px rgba(0,0,0,.45); background: #fff;
+  }
+  #pdfCanvas, #annotCanvas { display: block; }
+  #annotCanvas { position: absolute; inset: 0; cursor: default; }
+  #annotCanvas.drawing { cursor: crosshair; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="tb-group">
+    <span class="doc-title" id="docTitle">加载 PDF…</span>
+    <span class="status" id="statusText"></span>
+  </div>
+  <div class="tb-group">
+    <button class="btn active" data-tool="select">浏览</button>
+    <button class="btn" data-tool="rect">▢ 矩形</button>
+    <button class="btn" data-tool="oval">◯ 圆形</button>
+    <button class="btn" data-tool="arrow">↗ 箭头</button>
+    <button class="btn" data-tool="highlight">荧光笔</button>
+    <button class="btn" data-tool="pen">画笔</button>
+    <button class="btn" data-tool="text">加文字</button>
+    <button class="btn" id="btnAddImg">插图片</button>
+    <input type="color" id="colorPick" value="#ff3b30" title="批注颜色">
+    <select id="sizePick" title="线宽/字号">
+      <option value="2">细</option>
+      <option value="4" selected>中</option>
+      <option value="8">粗</option>
+      <option value="16">特粗</option>
+    </select>
+    <button class="btn" id="btnUndo">撤销</button>
+    <button class="btn" id="btnClearPage">清页批注</button>
+    <span class="sep"></span>
+    <button class="btn" id="btnToMb" title="将当前页及批注发送到情绪画布">↗ 发到画布</button>
+    <button class="btn" id="btnToPptx">转 PPTX</button>
+    <button class="btn" id="btnToHtml">转 HTML</button>
+    <button class="btn primary" id="btnSaveAs">另存为 PDF</button>
+  </div>
+</header>
+
+<div class="main">
+  <aside class="sidebar">
+    <div class="side-head">
+      <button class="btn" id="btnRotate" title="顺时针旋转当前页 90°">↻ 旋转</button>
+      <button class="btn danger" id="btnDelete" title="删除当前页">✕ 删除</button>
+      <button class="btn" id="btnSplit" title="单独导出当前页为新 PDF">✂ 拆分当前页</button>
+      <button class="btn" id="btnMerge" title="合并其他 PDF 到末尾">＋ 合并 PDF</button>
+    </div>
+    <div class="thumbs" id="thumbs"></div>
+  </aside>
+  <main class="stage">
+    <div class="page-wrap" id="pageWrap">
+      <canvas id="pdfCanvas"></canvas>
+      <canvas id="annotCanvas"></canvas>
+    </div>
+  </main>
+</div>
+<input type="file" id="imgInput" accept="image/*" hidden>
+
+<script src="app://vendor/pdf-lib/dist/pdf-lib.min.js"></script>
+<script type="module">
+import * as pdfjsLib from 'app://vendor/pdfjs-dist/build/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'app://vendor/pdfjs-dist/build/pdf.worker.min.mjs';
+
+const params = new URLSearchParams(location.search);
+const vaultId = params.get('vaultId');
+const rel = params.get('rel');
+const $ = id => document.getElementById(id);
+
+let pdfBytes = null;
+let pdfDocJs = null;
+let pageCount = 0;
+let curPage = 1; // 1-based
+let tool = 'select';
+const RENDER_SCALE = 1.5;
+
+// 每页批注列表：pageIndex(1-based) -> Array<{type, color, size, points?, x?, y?, w?, h?, text?, img?}>
+const annots = new Map();
+
+function setStatus(msg) { $('statusText').textContent = msg || ''; }
+
+function base64ToUint8(b64) {
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return arr;
+}
+
+function uint8ToBase64(u8) {
+  let s = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    s += String.fromCharCode(...u8.subarray(i, i + chunk));
+  }
+  return btoa(s);
+}
+
+async function reloadFromBytes(bytes, keepPage = 1) {
+  pdfBytes = bytes;
+  pdfDocJs = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  pageCount = pdfDocJs.numPages;
+  curPage = Math.max(1, Math.min(keepPage, pageCount));
+  await renderThumbs();
+  await renderCurrentPage();
+}
+
+async function renderThumbs() {
+  const box = $('thumbs');
+  box.innerHTML = '';
+  for (let p = 1; p <= pageCount; p++) {
+    const item = document.createElement('div');
+    item.className = 'thumb-item' + (p === curPage ? ' active' : '');
+    item.dataset.page = p;
+    const c = document.createElement('canvas');
+    const meta = document.createElement('div');
+    meta.className = 'thumb-meta';
+    meta.textContent = `第 ${p} 页`;
+    item.append(c, meta);
+    item.onclick = () => { curPage = p; highlightThumb(); renderCurrentPage(); };
+    box.appendChild(item);
+
+    const page = await pdfDocJs.getPage(p);
+    const vp = page.getViewport({ scale: 0.28 });
+    c.width = vp.width;
+    c.height = vp.height;
+    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  }
+}
+
+function highlightThumb() {
+  document.querySelectorAll('.thumb-item').forEach(el => {
+    el.classList.toggle('active', Number(el.dataset.page) === curPage);
+  });
+}
+
+async function renderCurrentPage() {
+  const page = await pdfDocJs.getPage(curPage);
+  const vp = page.getViewport({ scale: RENDER_SCALE });
+  const pc = $('pdfCanvas');
+  const ac = $('annotCanvas');
+  pc.width = ac.width = vp.width;
+  pc.height = ac.height = vp.height;
+  await page.render({ canvasContext: pc.getContext('2d'), viewport: vp }).promise;
+  redrawAnnots();
+  setStatus(`第 ${curPage} / ${pageCount} 页`);
+}
+
+function drawAnnotsOnCtx(ctx, list, scaleRatio = 1) {
+  for (const a of list) {
+    ctx.save();
+    if (a.type === 'pen') {
+      ctx.strokeStyle = a.color;
+      ctx.lineWidth = a.size * scaleRatio;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      a.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x * scaleRatio, pt.y * scaleRatio);
+        else ctx.lineTo(pt.x * scaleRatio, pt.y * scaleRatio);
+      });
+      ctx.stroke();
+    } else if (a.type === 'highlight') {
+      ctx.fillStyle = a.color;
+      ctx.globalAlpha = 0.32;
+      ctx.fillRect(a.x * scaleRatio, a.y * scaleRatio, a.w * scaleRatio, a.h * scaleRatio);
+    } else if (a.type === 'rect') {
+      ctx.strokeStyle = a.color; ctx.lineWidth = a.size * scaleRatio;
+      ctx.strokeRect(a.x * scaleRatio, a.y * scaleRatio, a.w * scaleRatio, a.h * scaleRatio);
+    } else if (a.type === 'oval') {
+      ctx.strokeStyle = a.color; ctx.lineWidth = a.size * scaleRatio;
+      ctx.beginPath();
+      ctx.ellipse((a.x + a.w / 2) * scaleRatio, (a.y + a.h / 2) * scaleRatio, Math.abs(a.w / 2) * scaleRatio, Math.abs(a.h / 2) * scaleRatio, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (a.type === 'arrow') {
+      const x1 = a.x * scaleRatio, y1 = a.y * scaleRatio, x2 = (a.x + a.w) * scaleRatio, y2 = (a.y + a.h) * scaleRatio;
+      const ang = Math.atan2(y2 - y1, x2 - x1), hl = Math.max(12, a.size * 3.5) * scaleRatio;
+      ctx.strokeStyle = a.color; ctx.fillStyle = a.color; ctx.lineWidth = a.size * scaleRatio; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - hl * Math.cos(ang - 0.45), y2 - hl * Math.sin(ang - 0.45));
+      ctx.lineTo(x2 - hl * Math.cos(ang + 0.45), y2 - hl * Math.sin(ang + 0.45));
+      ctx.closePath(); ctx.fill();
+    } else if (a.type === 'text') {
+      const fs = Math.max(14, a.size * 4.5) * scaleRatio;
+      ctx.font = `600 ${fs}px "Microsoft YaHei", sans-serif`;
+      ctx.fillStyle = a.color;
+      ctx.textBaseline = 'top';
+      ctx.fillText(a.text, a.x * scaleRatio, a.y * scaleRatio);
+    } else if (a.type === 'image' && a.imgObj) {
+      ctx.drawImage(a.imgObj, a.x * scaleRatio, a.y * scaleRatio, a.w * scaleRatio, a.h * scaleRatio);
+    }
+    ctx.restore();
+  }
+}
+
+function redrawAnnots() {
+  const ac = $('annotCanvas');
+  const ctx = ac.getContext('2d');
+  ctx.clearRect(0, 0, ac.width, ac.height);
+  drawAnnotsOnCtx(ctx, annots.get(curPage) || [], 1);
+}
+
+// 工具切换
+document.querySelectorAll('[data-tool]').forEach(btn => {
+  btn.onclick = () => {
+    tool = btn.dataset.tool;
+    document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b === btn));
+    $('annotCanvas').classList.toggle('drawing', tool !== 'select');
+  };
+});
+
+// 画布交互
+let drawing = null;
+const ac = $('annotCanvas');
+ac.addEventListener('mousedown', e => {
+  if (tool === 'select') return;
+  const r = ac.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  const color = $('colorPick').value;
+  const size = Number($('sizePick').value);
+
+  if (tool === 'text') {
+    const text = prompt('输入批注文字：');
+    if (text && text.trim()) {
+      const list = annots.get(curPage) || [];
+      list.push({ type: 'text', x, y, text: text.trim(), color, size });
+      annots.set(curPage, list);
+      redrawAnnots();
+    }
+    return;
+  }
+  if (tool === 'pen') {
+    drawing = { type: 'pen', color, size, points: [{ x, y }] };
+  } else if (['highlight', 'rect', 'oval', 'arrow'].includes(tool)) {
+    drawing = { type: tool, color: (tool === 'highlight' && color === '#ff3b30') ? '#ffe600' : color, size, x, y, w: 0, h: 0 };
+  }
+});
+
+ac.addEventListener('mousemove', e => {
+  if (!drawing) return;
+  const r = ac.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  if (drawing.type === 'pen') {
+    drawing.points.push({ x, y });
+  } else {
+    drawing.w = x - drawing.x;
+    drawing.h = y - drawing.y;
+  }
+  redrawAnnots();
+  drawAnnotsOnCtx(ac.getContext('2d'), [drawing], 1);
+});
+
+window.addEventListener('mouseup', () => {
+  if (!drawing) return;
+  const list = annots.get(curPage) || [];
+  list.push(drawing);
+  annots.set(curPage, list);
+  drawing = null;
+  redrawAnnots();
+});
+
+$('btnAddImg').onclick = () => $('imgInput').click();
+$('imgInput').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxW = Math.min(240, ac.width * 0.4);
+      const ratio = Math.min(maxW / img.width, 1);
+      const list = annots.get(curPage) || [];
+      list.push({ type: 'image', x: 40, y: 40, w: img.width * ratio, h: img.height * ratio, imgObj: img });
+      annots.set(curPage, list);
+      redrawAnnots();
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(f);
+  e.target.value = '';
+};
+
+$('btnUndo').onclick = () => {
+  const list = annots.get(curPage);
+  if (list && list.length) { list.pop(); redrawAnnots(); }
+};
+$('btnClearPage').onclick = () => {
+  annots.delete(curPage);
+  redrawAnnots();
+};
+
+// 将批注烘焙进 pdf-lib 文档
+async function buildAnnotatedPdfBytes() {
+  const { PDFDocument } = window.PDFLib;
+  const doc = await PDFDocument.load(pdfBytes);
+  const pages = doc.getPages();
+  for (const [pNum, list] of annots.entries()) {
+    if (!list.length || pNum > pages.length) continue;
+    const pdfPage = pages[pNum - 1];
+    const jsPage = await pdfDocJs.getPage(pNum);
+    const vp = jsPage.getViewport({ scale: RENDER_SCALE });
+    const off = document.createElement('canvas');
+    off.width = Math.round(vp.width * 2);
+    off.height = Math.round(vp.height * 2);
+    drawAnnotsOnCtx(off.getContext('2d'), list, 2);
+    const pngUrl = off.toDataURL('image/png');
+    const pngImg = await doc.embedPng(pngUrl);
+    const { width, height } = pdfPage.getSize();
+    pdfPage.drawImage(pngImg, { x: 0, y: 0, width, height });
+  }
+  return await doc.save();
+}
+
+// 页面管理：旋转 / 删除 / 拆分 / 合并
+$('btnRotate').onclick = async () => {
+  const { PDFDocument, degrees } = window.PDFLib;
+  const doc = await PDFDocument.load(pdfBytes);
+  const p = doc.getPage(curPage - 1);
+  p.setRotation(degrees((p.getRotation().angle + 90) % 360));
+  const next = await doc.save();
+  await reloadFromBytes(next, curPage);
+  setStatus(`第 ${curPage} 页已旋转 90°`);
+};
+
+$('btnDelete').onclick = async () => {
+  if (pageCount <= 1) { setStatus('至少保留 1 页'); return; }
+  const { PDFDocument } = window.PDFLib;
+  const doc = await PDFDocument.load(pdfBytes);
+  doc.removePage(curPage - 1);
+  annots.delete(curPage);
+  const next = await doc.save();
+  await reloadFromBytes(next, Math.min(curPage, pageCount - 1));
+  setStatus('已删除当前页');
+};
+
+$('btnSplit').onclick = async () => {
+  try {
+    setStatus('正在拆分导出当前页…');
+    const { PDFDocument } = window.PDFLib;
+    const srcDoc = await PDFDocument.load(await buildAnnotatedPdfBytes());
+    const outDoc = await PDFDocument.create();
+    const [copied] = await outDoc.copyPages(srcDoc, [curPage - 1]);
+    outDoc.addPage(copied);
+    const outBytes = await outDoc.save();
+    const res = await window.studio.docSaveBinary(vaultId, rel, uint8ToBase64(outBytes), true, `-第${curPage}页`);
+    setStatus(res?.canceled ? '' : `已拆分保存：${res.name}`);
+  } catch (err) { setStatus('拆分失败：' + err.message); }
+};
+
+$('btnMerge').onclick = async () => {
+  try {
+    const picked = await window.studio.docPickPdfFiles();
+    if (!picked.length) return;
+    setStatus('正在合并 PDF…');
+    const { PDFDocument } = window.PDFLib;
+    const baseDoc = await PDFDocument.load(pdfBytes);
+    for (const f of picked) {
+      const addDoc = await PDFDocument.load(base64ToUint8(f.base64));
+      const copied = await baseDoc.copyPages(addDoc, addDoc.getPageIndices());
+      copied.forEach(p => baseDoc.addPage(p));
+    }
+    const merged = await baseDoc.save();
+    await reloadFromBytes(merged, curPage);
+    setStatus(`已合并 ${picked.length} 个 PDF（共 ${pageCount} 页），请点击「另存为 PDF」保存`);
+  } catch (err) { setStatus('合并失败：' + err.message); }
+};
+
+$('btnSaveAs').onclick = async () => {
+  try {
+    setStatus('正在生成并保存 PDF…');
+    const out = await buildAnnotatedPdfBytes();
+    const res = await window.studio.docSaveBinary(vaultId, rel, uint8ToBase64(out), true, '-已批注');
+    setStatus(res?.canceled ? '' : `已保存：${res.name}`);
+  } catch (err) { setStatus('保存失败：' + err.message); }
+};
+
+async function doConvert(fmt) {
+  try {
+    setStatus(`正在转换为 ${fmt.toUpperCase()}…`);
+    const res = await window.studio.docConvert(vaultId, rel, fmt);
+    setStatus(`转换完成：${res.name}`);
+  } catch (err) { setStatus('转换失败：' + err.message); }
+}
+$('btnToMb').onclick = async () => {
+  try {
+    const out = document.createElement('canvas');
+    out.width = $('pdfCanvas').width; out.height = $('pdfCanvas').height;
+    const ctx = out.getContext('2d');
+    ctx.drawImage($('pdfCanvas'), 0, 0);
+    ctx.drawImage($('annotCanvas'), 0, 0);
+    await window.studio.docSendToMoodboard({ dataUrl: out.toDataURL('image/png'), name: `PDF_第${curPage}页.png` });
+    setStatus(`已将第 ${curPage} 页发送到情绪画布`);
+  } catch (err) { setStatus('发送失败：' + err.message); }
+};
+window.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); $('btnUndo').click(); }
+});
+$('btnToPptx').onclick = () => doConvert('pptx');
+$('btnToHtml').onclick = () => doConvert('html');
+
+// 初始化加载
+const file = await window.studio.docReadBinary(vaultId, rel);
+$('docTitle').textContent = file.name;
+document.title = `PDF 批注与页面管理 — ${file.name}`;
+await reloadFromBytes(base64ToUint8(file.base64), 1);
+</script>
+</body>
+</html>

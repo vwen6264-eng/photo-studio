@@ -62,12 +62,21 @@
         <i class="vdiv"></i>
         <div class="sbox">
           <svg class="sico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.8"/><path d="M20 20l-3.6-3.6"/></svg>
+          <div id="imgSearchChip" class="img-search-chip" hidden>
+            <img id="imgSearchThumb" alt="">
+            <button type="button" id="imgSearchMode" class="isc-mode" title="切换视觉相似 / 语义同主题">语义</button>
+            <button type="button" id="imgSearchClear" class="isc-x" title="退出以图搜图">✕</button>
+          </div>
           <input id="search" autocomplete="off" spellcheck="false" placeholder="搜索分类 / 英文 / 拼音 / 标签 / -排除…" aria-label="搜索素材">
           <button id="clearQ" class="ibtn xs" title="清空搜索" hidden>✕</button>
           <button id="syntaxBtn" class="ibtn xs" title="搜索语法示例">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.4 2.4 0 014.6.8c0 1.5-2.2 1.9-2.2 3M12 16.8h.01"/></svg>
           </button>
-          <button id="aiSearchBtn" class="ibtn xs ai-btn" title="AI 描述搜索：用一句话描述画面">
+          <button id="imgSearchBtn" class="ibtn xs" title="以图搜图（也可直接把外部图片拖到搜索框）">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+          <input type="file" id="imgSearchFile" accept="image/*" hidden>
+          <button id="aiSearchBtn" class="ibtn xs ai-btn" title="AI 描述搜索：用一句话描述画面（支持本地 CLIP 语义模型）">
             <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
           </button>
         </div>
@@ -133,6 +142,8 @@
       <span id="selCount" class="tnum"></span>
       <button id="selAll">全选结果</button>
       <button id="bCompare" title="快捷键 V">并排对比</button>
+      <button id="bMoodboard" title="快捷键 B">情绪板</button>
+      <button id="bTools" title="快捷键 Ctrl+K">工具 / 拼贴</button>
       <button id="bTags">分类 / 标签</button>
       <button id="bBoard">收藏夹</button>
       <button id="bRate">评分</button>
@@ -154,9 +165,229 @@
       <div id="cmpGrid" class="cmp-grid"></div>
     </section>
 
+    <!-- 情绪板画布 + CleanShot 截图批注 & Adobe AI 图层管理（B 键） -->
+    <section id="moodboard" class="moodboard" aria-label="情绪板" hidden>
+      <div class="lb-bar drag-region">
+        <strong class="lb-name no-drag">情绪板画布</strong>
+        <div id="mbLayerBar" class="mb-layer-bar no-drag" hidden>
+          <span id="mbLayerBadge" class="tnum muted">图层 1/1</span>
+          <button type="button" id="mbToFront" class="ibtn xs" title="置于顶层 (Ctrl+Shift+])">⤒</button>
+          <button type="button" id="mbForward" class="ibtn xs" title="上移一层 (Ctrl+])">↑</button>
+          <button type="button" id="mbBackward" class="ibtn xs" title="下移一层 (Ctrl+[)">↓</button>
+          <button type="button" id="mbToBack" class="ibtn xs" title="置于底层 (Ctrl+Shift+[)">⤓</button>
+        </div>
+        <span class="grow"></span>
+        <div class="lb-acts no-drag">
+          <button id="mbZoomReset" class="tnum chip-btn" title="按住 Alt + 滚轮缩放画布，点击重置 100%">100%</button>
+          <select id="mbBackdrop" class="chip-btn" style="cursor:pointer;padding:0 8px;" title="选择画布底色 / 渐变衬底">
+            <option value="0" selected>底色: 点阵</option>
+            <option value="1">底色: 纯白</option>
+            <option value="2">底色: 深灰</option>
+            <option value="3">底色: 暖色渐变</option>
+            <option value="4">底色: 海洋渐变</option>
+            <option value="custom">底色: 自定义…</option>
+          </select>
+          <input type="color" id="mbBackdropColor" value="#f5f5f7" hidden>
+          <button id="mbAddNote" class="chip-btn">＋ 便利贴</button>
+          <button id="mbPack" class="chip-btn">整齐排板</button>
+          <button id="mbShortcutsBtn" class="chip-btn" title="自定义图层与批注快捷键（参考 Adobe AI）">⌨ 快捷键</button>
+          <button id="mbAgentToggle" class="chip-btn ai-toggle-btn" title="展开 / 收起 Lovart 式 AI 改图助手（接入 Antigravity / Codex CLI）">✨ AI 改图</button>
+          <button id="mbCopy" class="chip-btn" title="复制高清合成图到剪贴板">复制</button>
+          <button id="mbSaveVault" class="chip-btn" title="无损存回当前素材库（不覆盖原图）">存回库</button>
+          <button id="mbExport" class="primary" style="padding:4px 10px;font-size:12px">导出 PNG</button>
+          <button id="mbMinBtn" class="ibtn sm" title="缩小为缩略浮窗（可切换图库并拖图加入画布）">🗕</button>
+          <button id="mbClose" class="ibtn sm" title="关闭情绪板 (Esc)">✕</button>
+        </div>
+      </div>
+      <div class="mb-workspace">
+      <div id="mbCanvas" class="mb-canvas">
+        <div id="mbStage" class="mb-stage">
+          <canvas id="mbDrawLayer" class="mb-draw-layer"></canvas>
+          <div id="mbItemsLayer" class="mb-items-layer"></div>
+          <canvas id="mbOverlayLayer" class="mb-overlay-layer"></canvas>
+        </div>
+        <div id="mbContextMenu" class="pop mb-ctx-menu" hidden></div>
+
+        <!-- CleanShot X 风格悬浮批注工具栏（默认底部，支持底部 / 顶部 / 左侧 / 右侧四边停靠） -->
+        <div id="csToolbar" class="cs-bar" data-dock="bottom" role="toolbar" aria-label="CleanShot 截图编辑工具栏">
+          <div class="cs-group">
+            <button type="button" class="cs-btn on" data-tool="select" title="选择 / 移动图层 (V)">
+              <svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.5 1.8L10 19.5 5 3z"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="crop" title="裁剪画布输出区域 (C)">
+              <svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 002 2h14"/><path d="M18 22V8a2 2 0 00-2-2H2"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="rect" title="空心矩形框 (R)">
+              <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="fillRect" title="实心矩形遮挡">
+              <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="currentColor"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="ellipse" title="圆形 / 椭圆 (O)">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="magnifier" title="局部放大镜 (2× 放大细节)">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="line" title="直线 (L)">
+              <svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="arrow" title="箭头（选中后可拉弯弧度）(A)">
+              <svg viewBox="0 0 24 24"><path d="M5 19L19 5M11 5h8v8"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="text" title="文字批注 (T)">
+              <svg viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="pixelate" title="马赛克打码 (P)">
+              <svg viewBox="0 0 24 24"><rect x="4" y="4" width="5" height="5" fill="currentColor"/><rect x="14" y="4" width="5" height="5" fill="currentColor"/><rect x="9" y="9" width="5" height="5" fill="currentColor"/><rect x="4" y="14" width="5" height="5" fill="currentColor"/><rect x="14" y="14" width="5" height="5" fill="currentColor"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="spotlight" title="聚光灯高亮（压暗周围）(S)">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" opacity=".45"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="counter" title="步骤序号 ①②③ (N)">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8.5v7M10.5 10l1.5-1.5"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="pen" title="自由画笔 (D)">
+              <svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </button>
+            <button type="button" class="cs-btn" data-tool="highlighter" title="荧光笔高亮 (H)">
+              <svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg>
+            </button>
+            <button type="button" id="csRembgBtn" class="cs-btn" title="对当前选中图片一键去背景（本地 u2net，生成透明新图显示在画布中）">
+              <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+            </button>
+          </div>
+
+          <i class="cs-div"></i>
+
+          <div class="cs-group cs-props">
+            <button type="button" id="csColorBtn" class="cs-color-btn" title="批注颜色">
+              <span id="csColorDot" style="background:#ff3b30"></span>
+            </button>
+            <select id="csSizeSel" class="cs-size-sel" title="字号与线条粗细（14pt=2px ~ 48pt=8px）">
+              <option value="14">14pt</option>
+              <option value="18">18pt</option>
+              <option value="24" selected>24pt</option>
+              <option value="32">32pt</option>
+              <option value="48">48pt</option>
+            </select>
+            <select id="csLineStyleSel" class="cs-size-sel" title="线条样式（实线 / 虚线 / 点线）" hidden>
+              <option value="solid" selected>实线</option>
+              <option value="dashed">虚线</option>
+              <option value="dotted">点线</option>
+            </select>
+            <select id="csFontSel" class="cs-size-sel" title="开源字体（含手写体）" hidden>
+              <option value='"Microsoft YaHei UI","Noto Sans SC",sans-serif' selected>黑体</option>
+              <option value='"Noto Serif SC","Source Han Serif CN","SimSun",serif'>宋体</option>
+              <option value='"HarmonyOS Sans SC","Alibaba PuHuiTi 2.0","PingFang SC",sans-serif'>鸿蒙</option>
+              <option value='"LXGW WenKai","STXingkai","KaiTi",cursive'>文楷</option>
+              <option value='"Ma Shan Zheng","Long Cang","ZCOOL KuaiLe","Comic Sans MS",cursive'>手写</option>
+              <option value='"Segoe Script","Brush Script MT","KaiTi",cursive'>花体</option>
+              <option value='"JetBrains Mono","Fira Code",Consolas,monospace'>等宽</option>
+            </select>
+            <button type="button" id="csTextStyleBtn" class="cs-mini-btn" style="white-space:nowrap;" title="切换文字样式（纯字 / 色底 / 白底）" hidden>色底</button>
+            <button type="button" id="csUndoBtn" class="cs-btn" title="撤销 (Ctrl+Z)">
+              <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>
+            </button>
+            <button type="button" id="csRedoBtn" class="cs-btn" title="重做 (Ctrl+Shift+Z)">
+              <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg>
+            </button>
+            <button type="button" id="csDockBtn" class="cs-btn" title="切换工具栏停靠位置（底 / 顶 / 左 / 右）">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 16h12"/></svg>
+            </button>
+            <button type="button" id="csDoneBtn" class="cs-done-btn" title="完成并复制高清图到剪贴板">Done</button>
+          </div>
+
+          <!-- 颜色弹出盘 -->
+          <div id="csColorPop" class="cs-pop" hidden>
+            <div class="cs-swatches" id="csSwatches"></div>
+            <label class="cs-custom-color"><span>自定义</span><input type="color" id="csCustomColor" value="#ff3b30"></label>
+          </div>
+          <!-- 四边停靠选择盘 -->
+          <div id="csDockPop" class="cs-pop cs-dock-pop" hidden>
+            <button type="button" data-dock-pos="bottom" class="on">⬇ 底部</button>
+            <button type="button" data-dock-pos="top">⬆ 顶部</button>
+            <button type="button" data-dock-pos="left">⬅ 左侧</button>
+            <button type="button" data-dock-pos="right">➡ 右侧</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- v2.3：右侧 Lovart 式 AI 改图助手侧栏（Antigravity ACP / Codex CLI） -->
+      <aside id="mbAgentPane" class="mb-agent-pane" hidden aria-label="AI 改图助手">
+        <div class="ag-head">
+          <div class="ag-backends" role="group">
+            <button type="button" class="ag-be on" data-be="antigravity">Antigravity</button>
+            <button type="button" class="ag-be" data-be="codex">Codex</button>
+          </div>
+          <span id="agStatus" class="ag-status"><i class="ag-dot"></i><span>未连接</span></span>
+          <div class="ag-head-acts">
+            <button type="button" id="agConnectBtn" class="ibtn xs" title="连接 / 重连 CLI">↻</button>
+            <button type="button" id="agNewBtn" class="ibtn xs" title="新建对话">＋</button>
+            <button type="button" id="agCliBtn" class="ibtn xs" title="手动指定 CLI 路径">⚙</button>
+          </div>
+        </div>
+        <div class="ag-sess-row">
+          <select id="agSessionSel" class="field minor" title="切换历史对话"></select>
+          <button type="button" id="agDelSessBtn" class="ibtn xs" title="删除当前对话">🗑</button>
+        </div>
+
+        <div id="agMessages" class="ag-messages"></div>
+
+        <details id="agEventsBox" class="ag-events" hidden>
+          <summary>执行过程 <span id="agEventsCnt" class="tnum">0</span></summary>
+          <div id="agEventsList" class="ag-events-list"></div>
+        </details>
+
+        <div id="agApprovals" class="ag-approvals" hidden></div>
+
+        <div class="ag-composer">
+          <div class="ag-ctx-row">
+            <div id="agLayerChips" class="ag-layer-chips"></div>
+            <button type="button" id="agPickAllLayers" class="link-btn" title="将画布中所有图片作为参考图层">@全部图</button>
+          </div>
+          <div class="ag-opts-row">
+            <label class="ag-chk"><input type="checkbox" id="agWithMarkup"> 附带画布批注图</label>
+            <div class="ag-presets">
+              <button type="button" data-pre="请保持主体轮廓与角度不变，将选中区域的材质与配色改为：">换材质</button>
+              <button type="button" data-pre="请将 @L2 的设计元素自然融合到 @L1 中，保持光影与透视一致：">元素融合</button>
+              <button type="button" data-pre="请对图片进行商业级高清精修，去除瑕疵并优化光影质感。">精修</button>
+              <button type="button" data-pre="请保留主体不变，更换为柔和高级的影棚自然光场景。">换背景</button>
+            </div>
+          </div>
+          <textarea id="agInput" class="ag-input" rows="3" placeholder="描述改图需求（如：把红圈处鞋面改成焦糖色麂皮，保持鞋底不变）… Enter 发送，Shift+Enter 换行"></textarea>
+          <div class="ag-foot">
+            <select id="agModelSel" class="ag-sel" title="选择模型"></select>
+            <select id="agEffortSel" class="ag-sel" title="思考/推理强度"></select>
+            <select id="agModeSel" class="ag-sel" title="权限模式"></select>
+            <button type="button" id="agSendBtn" class="primary ag-send">发送</button>
+            <button type="button" id="agStopBtn" class="danger ag-send" hidden>停止</button>
+          </div>
+        </div>
+      </aside>
+      </div>
+    </section>
+
+    <!-- v2.3.1：情绪板缩小后的缩略浮窗（可切换图库并直接拖图加入情绪画布） -->
+    <div id="mbMiniDock" class="mb-mini-dock" hidden title="拖入图库/桌面图片到此处加入画布 · 点击展开情绪板">
+      <div class="mb-mini-head">
+        <strong id="mbMiniTitle">情绪画布 · 0 图层</strong>
+        <div class="mb-mini-acts">
+          <button type="button" id="mbMiniPaste" class="ibtn xs" title="从剪贴板粘贴图片（支持 PS 复制的图）">📋</button>
+          <button type="button" id="mbMiniExpand" class="ibtn xs" title="展开情绪板">⤢</button>
+          <button type="button" id="mbMiniClose" class="ibtn xs" title="关闭情绪板">✕</button>
+        </div>
+      </div>
+      <div class="mb-mini-body">
+        <img id="mbMiniImg" alt="">
+        <div class="mb-mini-hint">拖图到此处加入画布</div>
+      </div>
+    </div>
+
     <!-- 内嵌居中灯箱 -->
     <section id="lightbox" class="lightbox" aria-label="大图预览" hidden>
       <div class="lb-bar drag-region">
+        <button id="lbBack" class="chip-btn no-drag" title="返回素材库主页 (Esc)">← 返回主页</button>
         <strong id="lbName" class="lb-name no-drag"></strong>
         <div class="lb-nav no-drag">
           <button id="lbPrev" class="ibtn sm" title="上一张 (←)">‹</button>
@@ -168,6 +399,10 @@
         <div class="lb-acts no-drag">
           <button id="lbBg" class="ibtn sm" title="切换背景（棋盘格 / 白 / 深灰）">◩</button>
           <button id="lbPages" class="chip-btn" hidden>全部页</button>
+          <button id="lbEditDoc" class="chip-btn" hidden>编辑文档</button>
+          <button id="lbConvertA" class="chip-btn" hidden></button>
+          <button id="lbConvertB" class="chip-btn" hidden></button>
+          <button id="lbOpenApp" class="chip-btn" title="使用系统默认软件打开">默认软件打开</button>
           <button id="lbZoomReset" class="tnum chip-btn" title="重置缩放">100%</button>
           <button id="lbPin" class="ibtn sm" title="置顶参考浮窗（悬浮于 AI/PS 上方）">📌</button>
           <button id="lbReveal" class="ibtn sm" title="在资源管理器中定位">
@@ -231,6 +466,14 @@
         </div>
       </div>
 
+      <!-- 本地无损图片小工具（绝不覆盖原图） -->
+      <div class="tools-row" id="mediaTools">
+        <button type="button" data-tool="rembg" title="本地 u2net 标准版去背景（另存透明 PNG）">✂️ 去背景</button>
+        <button type="button" data-tool="trim" title="自动裁切白边/透明边（另存新图）">⬜ 去白边</button>
+        <button type="button" data-tool="compress" title="无损压缩转 WebP（另存新图）">🗜 转WebP</button>
+        <button type="button" data-tool="ocr" title="PP-OCRv4 识别画面中英文文字">🔤 识字</button>
+      </div>
+
       <!-- 鞋型库快捷标注块（数字键 1–8 即时切换，N 下一张未标注） -->
       <div id="quickBlock" class="quick-block" hidden>
         <div class="fhead">
@@ -268,6 +511,11 @@
           <div id="boardEditor" class="chips mt6"></div>
         </div>
 
+        <div class="fsec" id="sourceUrlSec" hidden>
+          <div class="fhead"><span>来源网址</span><button type="button" id="openSourceUrl" class="link-btn">↗ 打开网页</button></div>
+          <input id="sourceUrlEdit" class="field minor" placeholder="https://…">
+        </div>
+
         <div class="fsec">
           <div class="fhead"><span>备注</span></div>
           <textarea id="noteEdit" class="field" rows="3" placeholder="搭配想法、工艺要点或注意事项…"></textarea>
@@ -295,20 +543,52 @@
   </aside>
 </div>
 
-<!-- MCP 接入配置弹窗 -->
-<dialog id="mcpDialog">
+<!-- MCP、本地 AI 模型与浏览器插件中心 -->
+<dialog id="mcpDialog" style="width:min(520px,94vw)">
   <div class="help">
-    <h3>MCP Agent 接入配置</h3>
+    <h3>AI 引擎 · 浏览器采集插件 · MCP 接入</h3>
     <p id="mcpStatusLine" class="muted" style="margin:4px 0 10px;font-size:12px"></p>
-    <p style="font-size:12px;margin:0 0 6px;color:var(--w-side-text)">已开放工具：<code>list_vaults</code> · <code>search_assets</code> · <code>get_asset</code> · <code>list_facets</code> · <code>find_similar</code> · <code>update_tags</code></p>
-    <label>HTTP 端点（Streamable MCP，推荐）</label>
+
+    <div class="ai-panel">
+      <div class="fhead"><span>本地离线模型状态</span><span id="aiModelBadges" class="muted">检测中…</span></div>
+      <div class="chips" style="margin-top:6px">
+        <button type="button" id="runOcrIdx" class="chip">🔤 为当前库建立 OCR 识字索引</button>
+        <button type="button" id="runClipIdx" class="chip">✨ 为当前库建立 CLIP 语义索引</button>
+        <button type="button" id="openExtBtn" class="chip">🧩 打开 Edge/Chrome 采集插件目录</button>
+      </div>
+      <small id="aiTaskLog" class="muted" style="display:block;margin-top:6px"></small>
+    </div>
+
+    <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
+      <input type="checkbox" id="mcpAllowWrite"> 允许 Agent 修改标签 / 备注 / 评分（默认永不开放删除权限）
+    </label>
+    <label>HTTP 端点（Streamable MCP + 插件采集）</label>
     <input id="mcpHttpUrl" class="field" readonly>
-    <label>Antigravity / Claude / Cursor 配置 JSON（stdio 模式，客户端未启动也可离线读取）</label>
-    <textarea id="mcpConfigJson" class="field" rows="7" readonly style="font-family:Consolas,monospace;font-size:11.5px"></textarea>
+    <label>Agent MCP 配置 JSON（stdio 桥接）</label>
+    <textarea id="mcpConfigJson" class="field" rows="6" readonly style="font-family:Consolas,monospace;font-size:11.5px"></textarea>
     <div class="dlgbtns">
       <button type="button" id="mcpCopyBtn" class="primary">复制配置 JSON</button>
       <button type="button" id="mcpClose">关闭</button>
     </div>
+  </div>
+</dialog>
+
+<!-- Ctrl+J 快速跳转 / Ctrl+K 命令与无损工具面板 -->
+<dialog id="quickJumpDialog" class="qj-dlg">
+  <input id="qjInput" class="qj-in" placeholder="输入拼音 / 名称快速跳转（Ctrl+J）或对选中素材运行工具（Ctrl+K）…" autocomplete="off">
+  <div id="qjList" class="qj-list"></div>
+</dialog>
+
+<!-- v2.1 无损媒体工具弹窗（压缩 / 转换 / 调整大小 / 裁剪旋转翻转 / 拼贴 Collage） -->
+<dialog id="mediaToolDialog" class="mt-dlg">
+  <div class="mt-wrap">
+    <div class="mt-head">
+      <h3 id="mtTitle">图片工具</h3>
+      <span id="mtSub" class="muted"></span>
+      <button type="button" id="mtClose" class="ibtn sm">✕</button>
+    </div>
+    <div id="mtBody" class="mt-body"></div>
+    <div id="mtFoot" class="dlgbtns"></div>
   </div>
 </dialog>
 
@@ -388,13 +668,29 @@
       <li><kbd>N</kbd> 下一未标（鞋型）</li><li><kbd>M</kbd> 聚焦标签输入</li>
       <li><kbd>Ctrl</kbd>+<kbd>\</kbd> 折叠侧栏</li><li><kbd>Ctrl</kbd>+<kbd>I</kbd> 折叠检查器</li>
       <li><kbd>Alt</kbd>+<kbd>1/2/3</kbd> 切换视图</li><li><kbd>Ctrl</kbd>+<kbd>Z</kbd> 撤销标注</li>
+      <li><kbd>Ctrl</kbd>+<kbd>K</kbd> 选中素材工具/拼贴</li><li><kbd>Ctrl</kbd>+<kbd>A</kbd> 全局区域截图</li>
       <li>拖拽素材 → AI / PS</li><li>拖入文件 → 复制导入</li>
     </ul>
     <div class="dlgbtns"><button id="helpClose" class="primary">知道了</button></div>
   </div>
 </dialog>
 
+<!-- 情绪板自定义快捷键弹窗（参考 Adobe Illustrator） -->
+<dialog id="mbShortcutDialog" style="width:min(480px,92vw)">
+  <div class="help">
+    <h3>画布图层与批注快捷键（参考 Adobe AI）</h3>
+    <p class="muted" style="font-size:12px;margin:4px 0 10px">点击右侧按键框后直接按下新组合键即可自定义，支持中文输入法状态。</p>
+    <div id="mbShortcutList" class="sc-list"></div>
+    <div class="dlgbtns">
+      <button type="button" id="mbScReset">恢复 Adobe AI 默认</button>
+      <button type="button" id="mbScClose" class="primary">完成</button>
+    </div>
+  </div>
+</dialog>
+
 <div id="toast" role="status"></div>
+<script src="/moodboard-annotate.js"></script>
+<script src="/moodboard-agent.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@ const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
 
-const MCP_PORT = 41590;
+const MCP_PORT = Number(process.env.PHOTO_STUDIO_PORT) || 41590;
 
 const TOOLS = [
   {
@@ -97,7 +97,7 @@ function hexDist(d1, d2) {
   return popcount32(a1 ^ b1) + popcount32(a2 ^ b2);
 }
 
-function createMcpHandler({ registry, getRuntime, notifyUpdated }) {
+function createMcpHandler({ registry, getRuntime, notifyUpdated, getPermissions }) {
   function resolveVault(ref) {
     const list = registry.list();
     if (!ref) return registry.get(registry.state.lastId) || list[0];
@@ -122,7 +122,7 @@ function createMcpHandler({ registry, getRuntime, notifyUpdated }) {
     return {
       id: r.id, name: r.name, folder: r.character, ext: r.ext, size: r.size, mtime: r.mtime,
       absPath, previewPath, categories, code, tags,
-      note: meta.note || '', rating: Number.isInteger(meta.rating) ? meta.rating : (meta.favorite ? 5 : 0),
+      note: meta.note || '', sourceUrl: meta.sourceUrl || '', rating: Number.isInteger(meta.rating) ? meta.rating : (meta.favorite ? 5 : 0),
       boards: meta.boards || [],
       width: v.w || null, height: v.h || null, colors: v.c || [], palette: v.p || [], lineArt: v.l ?? null, dhash: v.d || null
     };
@@ -210,6 +210,10 @@ function createMcpHandler({ registry, getRuntime, notifyUpdated }) {
     }
 
     if (name === 'update_tags') {
+      const perms = getPermissions ? getPermissions() : { allowWrite: true };
+      if (!perms.allowWrite) {
+        throw new Error('MCP 当前为「仅只读」模式，已拦截写入操作。如需允许 Agent 修改标签，请在 Photo Studio 左下角 MCP 设置中开启「允许修改标签」。');
+      }
       const known = new Set(rt.records.map(r => r.id));
       const ids = (args.ids || []).filter(id => known.has(id));
       if (!ids.length) throw new Error('未匹配到有效素材 ID');
@@ -268,13 +272,104 @@ function createMcpHandler({ registry, getRuntime, notifyUpdated }) {
 }
 
 function startMcpHttpServer(opts) {
-  const { handleRpc } = createMcpHandler(opts);
+  let perms = { allowWrite: opts.allowWrite !== false };
+  const { handleRpc } = createMcpHandler({ ...opts, getPermissions: () => perms });
   let activePort = null;
+
   const server = http.createServer(async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1');
+    const origin = req.headers.origin || '';
+    if (origin.startsWith('http://127.0.0.1') || origin.startsWith('chrome-extension://') || origin.startsWith('edge-extension://')) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+
     if (req.method === 'GET' && (req.url === '/health' || req.url === '/')) {
-      return res.end(JSON.stringify({ ok: true, name: 'photo-studio-mcp', version: '1.3.0', endpoint: `http://127.0.0.1:${activePort}/mcp`, tools: TOOLS.map(t => t.name) }));
+      return res.end(JSON.stringify({ ok: true, name: 'photo-studio-mcp', version: '2.1.0', allowWrite: perms.allowWrite, endpoint: `http://127.0.0.1:${activePort}/mcp`, tools: TOOLS.map(t => t.name) }));
+    }
+    // 浏览器插件接口：获取素材库列表
+    if (req.method === 'GET' && req.url === '/v1/vaults') {
+      return res.end(JSON.stringify(opts.registry.list().map(v => ({ id: v.id, name: v.name, profile: v.profile.id }))));
+    }
+    // 浏览器插件接口：获取指定素材库的文件夹列表（用于边缘拖放面板）
+    if (req.method === 'GET' && req.url.startsWith('/v1/folders')) {
+      try {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        const ref = u.searchParams.get('vault') || '';
+        const list = opts.registry.list();
+        const v = list.find(x => x.id === ref || x.name === ref) || opts.registry.get(opts.registry.state.lastId) || list[0];
+        if (!v) return res.end(JSON.stringify({ vault: '', folders: [] }));
+        const rt = opts.getRuntime(v.id);
+        const counts = new Map();
+        for (const r of rt.records) {
+          const f = r.character || '';
+          if (f && f !== '未分组') counts.set(f, (counts.get(f) || 0) + 1);
+        }
+        const folders = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([name, count]) => ({ name, count }));
+        return res.end(JSON.stringify({ vault: v.id, vaultName: v.name, folders }));
+      } catch (err) {
+        res.writeHead(400);
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    }
+    // 浏览器插件接口：一键采集单图/截图（支持 imageUrl 或 dataUrl，保留来源网址与帖子正文）
+    if (req.method === 'POST' && (req.url === '/v1/collect' || req.url === '/v1/collect/batch')) {
+      let body = '';
+      for await (const chunk of req) { body += chunk; if (body.length > 25_000_000) { res.writeHead(413); return res.end('{"error":"too large"}'); } }
+      try {
+        const payload = JSON.parse(body);
+        const items = req.url === '/v1/collect/batch' ? (payload.items || []) : [payload];
+        if (!items.length) throw new Error('缺少采集内容');
+        const list = opts.registry.list();
+        const vRef = payload.vault || items[0]?.vault;
+        const v = list.find(x => x.id === vRef || x.name === vRef) || opts.registry.get(opts.registry.state.lastId) || list[0];
+        if (!v) throw new Error('未找到可用素材库');
+        const rt = opts.getRuntime(v.id);
+        const saved = rt.store.readTags();
+        const results = [];
+        for (const data of items) {
+          let buf = null, ext = '.jpg';
+          if (data.dataUrl && String(data.dataUrl).startsWith('data:image/')) {
+            const m = String(data.dataUrl).match(/^data:image\/(\w+);base64,(.+)$/s);
+            if (!m) continue;
+            ext = m[1] === 'png' ? '.png' : m[1] === 'webp' ? '.webp' : '.jpg';
+            buf = Buffer.from(m[2], 'base64');
+          } else if (data.imageUrl) {
+            const imgRes = await fetch(data.imageUrl, { headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': data.sourceUrl || data.imageUrl } });
+            if (!imgRes.ok) continue;
+            buf = Buffer.from(await imgRes.arrayBuffer());
+            const ct = (imgRes.headers.get('content-type') || '').toLowerCase();
+            ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : ct.includes('gif') ? '.gif' : '.jpg';
+          } else continue;
+          const prefix = data.prefix || (data.dataUrl ? '截图' : 'collect');
+          const tmpFile = path.join(require('node:os').tmpdir(), `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}${ext}`);
+          fs.writeFileSync(tmpFile, buf);
+          const imported = rt.store.importFiles([tmpFile], (data.folder || payload.folder || '').trim());
+          try { fs.unlinkSync(tmpFile); } catch {}
+          if (!imported.length) continue;
+          const rel = imported[0];
+          const noteText = data.note || (data.title ? `来源：${data.title}` : '');
+          saved[rel] = {
+            ...(saved[rel] || {}),
+            sourceUrl: data.sourceUrl || payload.sourceUrl || '',
+            note: saved[rel]?.note || noteText,
+            updatedAt: new Date().toISOString()
+          };
+          results.push({ id: rel, name: path.basename(rel) });
+        }
+        if (!results.length) throw new Error('未能保存任何图片（可能下载失败或格式不支持）');
+        rt.store.writeTags(saved);
+        opts.rescanAndNotify?.(v.id);
+        if (req.url === '/v1/collect/batch') {
+          return res.end(JSON.stringify({ ok: true, vault: v.name, count: results.length, items: results }));
+        }
+        return res.end(JSON.stringify({ ok: true, vault: v.name, id: results[0].id, name: results[0].name }));
+      } catch (err) {
+        res.writeHead(400);
+        return res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
     }
     if (req.method === 'POST' && (req.url === '/mcp' || req.url === '/')) {
       let body = '';
@@ -296,7 +391,8 @@ function startMcpHttpServer(opts) {
   server.listen(MCP_PORT, '127.0.0.1', () => { activePort = MCP_PORT; });
 
   return {
-    getStatus: () => ({ running: activePort !== null, port: activePort || MCP_PORT, url: `http://127.0.0.1:${activePort || MCP_PORT}/mcp` }),
+    getStatus: () => ({ running: activePort !== null, port: activePort || MCP_PORT, url: `http://127.0.0.1:${activePort || MCP_PORT}/mcp`, allowWrite: perms.allowWrite }),
+    setPermissions: p => { if (typeof p?.allowWrite === 'boolean') perms.allowWrite = p.allowWrite; return perms; },
     close: () => { try { server.close(); } catch {} }
   };
 }

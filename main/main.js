@@ -1,25 +1,38 @@
 'use strict';
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow, protocol, shell, ipcMain, dialog, nativeImage, clipboard } = require('electron');
+const { spawn } = require('node:child_process');
+const { app, BrowserWindow, protocol, shell, ipcMain, dialog, nativeImage, clipboard, globalShortcut, desktopCapturer, screen, safeStorage } = require('electron');
 const { VaultRegistry } = require('./libraries');
 const { scanVault, inside } = require('./core/scan');
 const { VaultStore } = require('./core/store');
 const { runIncrementalIndex } = require('./core/indexer');
 const { watchVault } = require('./core/watch');
 const { startMcpHttpServer } = require('./core/mcp');
+const { CanvasAgentManager } = require('./core/agent');
+const { registerDocStudioIpc } = require('./core/doc-studio');
+const { registerOverlayWindows } = require('./windows/overlay-windows');
 
 const RENDERER_DIR = path.join(__dirname, '..', 'renderer');
+const NODE_MODULES_DIR = path.join(__dirname, '..', 'node_modules');
+const VENDOR_ALLOWED = new Set(['pdf-lib', 'pdfjs-dist']);
 const MIME = {
   '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.png': 'image/png', '.webp': 'image/webp',
   '.gif': 'image/gif', '.bmp': 'image/bmp',
-  '.pdf': 'application/pdf', '.ai': 'application/pdf'
+  '.pdf': 'application/pdf', '.ai': 'application/pdf',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 };
 
 protocol.registerSchemesAsPrivileged([{
@@ -27,9 +40,16 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
 }]);
 
-let registry, mcpServer;
+let registry, mcpServer, agentManager = null, overlayApi = null, dropBridgeProc = null;
 const windowVault = new Map();     // webContents.id -> vaultId
 const vaultCache = new Map();      // vaultId -> { records, store, stopWatch, stopIndex }
+
+function notifyVaultWindows(vaultId) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (windowVault.get(win.webContents.id) === vaultId) win.webContents.send('files:updated');
+  }
+  const sw = overlayApi?.getShelfWin?.(); if (sw && !sw.isDestroyed()) sw.webContents.send('shelf:refresh');
+}
 
 function getVaultRuntime(vaultId) {
   const vault = registry.get(vaultId);
@@ -109,7 +129,25 @@ async function handleAppProtocol(req) {
     const p = decodeURIComponent(url.pathname);
 
     if (host === 'ui') {
+      if (p.startsWith('/vault-file/')) {
+        const rest = p.slice('/vault-file/'.length);
+        const slash = rest.indexOf('/');
+        if (slash > 0) {
+          const vid = rest.slice(0, slash);
+          const relPath = rest.slice(slash + 1);
+          const rt = getVaultRuntime(vid);
+          return fileRes(inside(rt.vault.root, relPath));
+        }
+      }
       const target = inside(RENDERER_DIR, p === '/' ? 'index.html' : p.slice(1));
+      return fileRes(target);
+    }
+
+    if (host === 'vendor') {
+      const rel = p.replace(/^\/+/, '');
+      const pkg = rel.split('/')[0];
+      if (!VENDOR_ALLOWED.has(pkg)) return new Response('禁止访问', { status: 403 });
+      const target = inside(NODE_MODULES_DIR, rel);
       return fileRes(target);
     }
 
@@ -123,7 +161,9 @@ async function handleAppProtocol(req) {
       const catalog = store.readJsonRel(vault.profile.primaryFacet?.catalogFile) || {};
       const aliases = store.readJsonRel(vault.profile.aliasesFile) || { roles: {}, series: {} };
       const visual = store.readVisualIndex();
-      return jsonRes({ vault, assets, catalog, aliases, visual });
+      const ocrFile = path.join(store.dataDir, 'ocr-index.json');
+      const ocr = fs.existsSync(ocrFile) ? (() => { try { return JSON.parse(fs.readFileSync(ocrFile, 'utf8')); } catch { return {}; } })() : {};
+      return jsonRes({ vault, assets, catalog, aliases, visual, ocr });
     }
 
     if (req.method === 'GET' && p === '/api/assets') {
@@ -143,7 +183,7 @@ async function handleAppProtocol(req) {
         return jsonRes({ error: '素材不存在' }, 400);
       }
       const patch = { updatedAt: new Date().toISOString() };
-      for (const k of ['character', 'note']) {
+      for (const k of ['character', 'note', 'sourceUrl']) {
         if (k in data) {
           if (typeof data[k] !== 'string' || data[k].length > 5000) return jsonRes({ error: '内容无效' }, 400);
           patch[k] = data[k];
@@ -205,7 +245,34 @@ async function handleAppProtocol(req) {
     }
 
     if (req.method === 'GET' && p.startsWith('/previews/')) {
-      const file = inside(store.previewsDir, p.slice(10));
+      const name = p.slice(10);
+      const file = inside(store.previewsDir, name);
+      if (fs.existsSync(file)) return fileRes(file);
+      // 毫秒级按需为 HTML 提取首张内嵌图作为缩略图（仅读前 512KB，147MB 大文件也 <3ms）
+      const hash = name.replace(/\.jpg$/i, '');
+      const rec = rt.records.find(r => r.hash === hash);
+      if (rec && (rec.ext === 'html' || rec.ext === 'htm')) {
+        try {
+          const src = inside(vault.root, rec.id);
+          const fd = fs.openSync(src, 'r');
+          const buf = Buffer.alloc(524288);
+          const n = fs.readSync(fd, buf, 0, buf.length, 0);
+          fs.closeSync(fd);
+          const head = buf.slice(0, n).toString('utf8');
+          const m = head.match(/data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]{200,})/i);
+          if (m) {
+            fs.mkdirSync(store.previewsDir, { recursive: true });
+            fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
+            return fileRes(file);
+          }
+        } catch {}
+      }
+      return fileRes(file);
+    }
+
+    if (req.method === 'GET' && p.startsWith('/ai-output/')) {
+      const outDir = path.join(store.dataDir, 'ai-outputs');
+      const file = inside(outDir, p.slice(11));
       return fileRes(file);
     }
 
@@ -249,15 +316,44 @@ function createWindow(vaultId) {
   return win;
 }
 
+function resolveUnpacked(rel) {
+  const p = path.join(__dirname, '..', rel);
+  return p.includes('app.asar') ? p.replace('app.asar', 'app.asar.unpacked') : p;
+}
+
+function runPythonAi(args) {
+  return new Promise((resolve, reject) => {
+    const script = resolveUnpacked('ai/engine.py');
+    const p = spawn('python', [script, ...args], { windowsHide: true });
+    let out = '', err = '';
+    p.stdout.on('data', d => out += d);
+    p.stderr.on('data', d => err += d);
+    p.once('error', reject);
+    p.once('close', code => {
+      try {
+        const last = out.trim().split('\n').pop() || '{}';
+        const parsed = JSON.parse(last);
+        if (code === 0 && parsed.ok !== false) resolve(parsed);
+        else reject(new Error(parsed.error || err.trim() || `AI 引擎退出码 ${code}`));
+      } catch {
+        reject(new Error(err.trim() || out.trim() || `AI 引擎执行失败 (${code})`));
+      }
+    });
+  });
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock && !process.env.PHOTO_STUDIO_TEST) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
+    const mainWin = BrowserWindow.getAllWindows().find(w => w !== overlayApi?.getShelfWin?.() && w !== overlayApi?.getCaptureWin?.() && !w.isDestroyed());
+    if (mainWin) {
+      if (mainWin.isMinimized()) mainWin.restore();
+      if (!mainWin.isVisible()) mainWin.show();
+      mainWin.focus();
+    } else if (app.isReady()) {
+      createWindow();
     }
   });
 
@@ -267,18 +363,212 @@ if (!gotLock && !process.env.PHOTO_STUDIO_TEST) {
     mcpServer = startMcpHttpServer({
       registry,
       getRuntime: getVaultRuntime,
-      notifyUpdated: vaultId => {
-        for (const win of BrowserWindow.getAllWindows()) {
-          if (windowVault.get(win.webContents.id) === vaultId) {
-            win.webContents.send('files:updated');
-          }
-        }
+      allowWrite: registry.state.mcpAllowWrite !== false,
+      notifyUpdated: vaultId => notifyVaultWindows(vaultId),
+      rescanAndNotify: vaultId => {
+        const rt = getVaultRuntime(vaultId);
+        rescanRuntime(rt);
+        notifyVaultWindows(vaultId);
       }
     });
     ipcMain.handle('mcp:info', () => ({
       ...mcpServer.getStatus(),
-      stdioPath: path.join(__dirname, '..', 'mcp-server.cjs')
+      stdioPath: resolveUnpacked('mcp-server.cjs'),
+      extensionDir: resolveUnpacked('extension')
     }));
+    ipcMain.handle('mcp:setPerms', (_, patch) => {
+      const p = mcpServer.setPermissions(patch);
+      registry.state.mcpAllowWrite = p.allowWrite;
+      registry.save();
+      return p;
+    });
+    ipcMain.handle('ui:openExtDir', () => {
+      const dir = resolveUnpacked('extension');
+      shell.openPath(dir);
+      return dir;
+    });
+    ipcMain.handle('ui:openExternal', (_, url) => {
+      if (/^https?:\/\//i.test(url || '')) shell.openExternal(url);
+      return true;
+    });
+
+    async function runSingleMediaTool(rt, rel, tool, opts = {}) {
+      const rec = rt.records.find(r => r.id === rel);
+      const src = rec?.image ? inside(rt.vault.root, rel) : (rec && rt.store.hasPreview(rec.hash) ? rt.store.previewFile(rec.hash) : null);
+      if (!src || !fs.existsSync(src)) throw new Error('该素材暂无可处理的图片源');
+      const dir = path.dirname(inside(rt.vault.root, rel));
+      const origExt = path.extname(src).toLowerCase() || '.png';
+      const base = path.basename(rel, path.extname(rel));
+      let extOut = origExt, suffix = '_' + tool, args = [];
+      if (tool === 'rembg') {
+        extOut = '.png'; suffix = '_nobg'; args = ['rembg', src, ''];
+      } else if (tool === 'trim') {
+        extOut = '.png'; suffix = '_trim'; args = ['trim', src, ''];
+      } else if (tool === 'compress' || tool === 'convert') {
+        const fmt = opts.format || (tool === 'compress' ? 'same' : 'webp');
+        extOut = fmt === 'same' ? origExt : '.' + (fmt === 'jpeg' ? 'jpg' : fmt);
+        suffix = tool === 'compress' && fmt === 'same' ? '_min' : '_' + fmt;
+        args = ['compress', src, '', fmt, String(opts.quality || 82)];
+      } else if (tool === 'resize') {
+        extOut = origExt;
+        const mode = opts.mode || 'longside';
+        const val = String(opts.value || (mode === 'percent' ? 50 : 1200));
+        suffix = mode === 'percent' ? `_${val}pct` : `_${val}px`;
+        args = ['resize', src, '', mode, val];
+      } else if (tool === 'transform') {
+        extOut = origExt; suffix = '_edit';
+        args = ['transform', src, '', JSON.stringify({
+          crop: opts.crop || null,
+          rotate: opts.rotate || 0,
+          flipH: !!opts.flipH,
+          flipV: !!opts.flipV
+        })];
+      } else {
+        throw new Error('未知图片工具: ' + tool);
+      }
+      let dst = path.join(dir, base + suffix + extOut), k = 1;
+      while (fs.existsSync(dst)) dst = path.join(dir, `${base}${suffix}_${k++}${extOut}`);
+      args[2] = dst;
+      const res = await runPythonAi(args);
+      const finalDst = res?.dst || dst;
+      return { ok: true, id: path.relative(rt.vault.root, finalDst).replaceAll('\\', '/'), name: path.basename(finalDst), size: res?.size || 0 };
+    }
+
+    // 本地 AI 推理 & 无损媒体工具 IPC
+    ipcMain.handle('ai:status', () => runPythonAi(['status']).catch(e => ({ ok: false, error: e.message })));
+    ipcMain.handle('ai:tool', async (_, vaultId, rel, tool, opts = {}) => {
+      const rt = getVaultRuntime(vaultId);
+      const out = await runSingleMediaTool(rt, rel, tool, opts);
+      rescanRuntime(rt);
+      notifyVaultWindows(vaultId);
+      return out;
+    });
+    ipcMain.handle('ai:toolBatch', async (_, vaultId, rels, tool, opts = {}) => {
+      const rt = getVaultRuntime(vaultId);
+      const results = [];
+      for (const rel of (rels || [])) {
+        try { results.push(await runSingleMediaTool(rt, rel, tool, opts)); } catch {}
+      }
+      if (!results.length) throw new Error('未能处理任何选中素材');
+      rescanRuntime(rt);
+      notifyVaultWindows(vaultId);
+      return { ok: true, count: results.length, items: results };
+    });
+    ipcMain.handle('ai:ocrFile', (_, vaultId, rel) => {
+      const rt = getVaultRuntime(vaultId);
+      const rec = rt.records.find(r => r.id === rel);
+      const src = rec?.image ? inside(rt.vault.root, rel) : (rec && rt.store.hasPreview(rec.hash) ? rt.store.previewFile(rec.hash) : null);
+      if (!src) throw new Error('无预览图可识别');
+      return runPythonAi(['ocr-file', src]);
+    });
+    ipcMain.handle('ai:ocrIndex', (_, vaultId, limit = 150) => {
+      const rt = getVaultRuntime(vaultId);
+      return runPythonAi(['ocr-index', rt.vault.root, rt.vault.profile.dataDir || '.photo-studio', String(limit)]);
+    });
+    ipcMain.handle('ai:clipIndex', (_, vaultId, limit = 250) => {
+      const rt = getVaultRuntime(vaultId);
+      return runPythonAi(['clip-index', rt.vault.root, rt.vault.profile.dataDir || '.photo-studio', String(limit)]);
+    });
+    ipcMain.handle('ai:clipSearch', (_, vaultId, query) => {
+      const rt = getVaultRuntime(vaultId);
+      return runPythonAi(['clip-search', rt.vault.root, rt.vault.profile.dataDir || '.photo-studio', query, '100']);
+    });
+    ipcMain.handle('ai:imageSearch', (_, vaultId, filePath, mode = 'auto') => {
+      const rt = getVaultRuntime(vaultId);
+      return runPythonAi(['image-search', rt.vault.root, rt.vault.profile.dataDir || '.photo-studio', filePath, '80', mode || 'auto']);
+    });
+    ipcMain.handle('ai:imageSearchAsset', (_, vaultId, rel, mode = 'auto') => {
+      const rt = getVaultRuntime(vaultId);
+      const rec = rt.records.find(r => r.id === rel);
+      const src = rec?.image ? inside(rt.vault.root, rel) : (rec && rt.store.hasPreview(rec.hash) ? rt.store.previewFile(rec.hash) : null);
+      if (!src || !fs.existsSync(src)) throw new Error('该素材暂无可检索的图片源');
+      return runPythonAi(['image-search', rt.vault.root, rt.vault.profile.dataDir || '.photo-studio', src, '80', mode || 'auto']);
+    });
+    ipcMain.handle('fs:savePngDataUrl', async (e, dataUrl, defaultName) => {
+      const win = BrowserWindow.fromWebContents(e.sender);
+      const res = await dialog.showSaveDialog(win, {
+        title: '导出高清图片',
+        defaultPath: defaultName || 'PhotoStudio-导出.png',
+        filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+      });
+      if (res.canceled || !res.filePath) return null;
+      const b64 = String(dataUrl).replace(/^data:image\/\w+;base64,/, '');
+      fs.writeFileSync(res.filePath, Buffer.from(b64, 'base64'));
+      return res.filePath;
+    });
+    function saveBufferToVault(vaultId, buf, fileName, folder = '', meta = {}) {
+      const list = registry.list();
+      const v = registry.get(vaultId) || registry.get(registry.state.lastId) || list[0];
+      if (!v) throw new Error('未找到可用素材库');
+      const rt = getVaultRuntime(v.id);
+      const tmpFile = path.join(os.tmpdir(), fileName);
+      fs.writeFileSync(tmpFile, buf);
+      const imported = rt.store.importFiles([tmpFile], (folder || '').trim());
+      try { fs.unlinkSync(tmpFile); } catch {}
+      if (!imported.length) throw new Error('导入失败');
+      const rel = imported[0];
+      if (meta.note || meta.sourceUrl) {
+        const saved = rt.store.readTags();
+        saved[rel] = { ...(saved[rel] || {}), ...meta, updatedAt: new Date().toISOString() };
+        rt.store.writeTags(saved);
+      }
+      rescanRuntime(rt);
+      notifyVaultWindows(v.id);
+      return { ok: true, vaultId: v.id, vaultName: v.name, id: rel, name: path.basename(rel) };
+    }
+    ipcMain.handle('fs:saveImageToVault', (_, vaultId, dataUrl, name, folder) => {
+      const b64 = String(dataUrl).replace(/^data:image\/\w+;base64,/, '');
+      const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+      const fname = (name || `拼贴_${stamp}.png`).replace(/[\\/:*?"<>|]/g, '_');
+      return saveBufferToVault(vaultId, Buffer.from(b64, 'base64'), fname, folder || '');
+    });
+    ipcMain.handle('fs:copyDataUrlImage', (_, dataUrl) => {
+      const img = nativeImage.createFromDataURL(String(dataUrl));
+      if (img.isEmpty()) throw new Error('图片解码失败');
+      clipboard.writeImage(img);
+      return true;
+    });
+    ipcMain.handle('fs:pasteToVault', (_, vaultId, folder = '') => {
+      const img = clipboard.readImage();
+      if (img.isEmpty()) return { ok: false, empty: true };
+      const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
+      return saveBufferToVault(vaultId, img.toPNG(), `粘贴_${stamp}.png`, folder || '');
+    });
+    ipcMain.handle('fs:readImageFile', (_, p) => {
+      let fp = String(p || '');
+      if (fp.startsWith('file:')) { try { fp = require('node:url').fileURLToPath(fp); } catch { return null; } }
+      if (!/\.(png|jpe?g|webp|gif|bmp)$/i.test(fp) || !fs.existsSync(fp)) return null;
+      const img = nativeImage.createFromPath(fp);
+      if (!img.isEmpty()) { const s = img.getSize(); return { dataUrl: img.toDataURL(), width: s.width, height: s.height, name: path.basename(fp) }; }
+      const ext = path.extname(fp).slice(1).toLowerCase().replace('jpg', 'jpeg');
+      return { dataUrl: `data:image/${ext};base64,` + fs.readFileSync(fp).toString('base64'), width: 0, height: 0, name: path.basename(fp) };
+    });
+    ipcMain.handle('ui:readClipboard', () => {
+      const img = clipboard.readImage();
+      if (!img.isEmpty()) {
+        const sz = img.getSize();
+        return { type: 'image', dataUrl: img.toDataURL(), width: sz.width, height: sz.height };
+      }
+      const text = (clipboard.readText() || '').trim();
+      if (text) return { type: 'text', text };
+      return { type: 'empty' };
+    });
+    ipcMain.handle('ai:rembgDataUrl', async (_, dataUrl) => {
+      const b64 = String(dataUrl || '').replace(/^data:image\/\w+;base64,/, '');
+      if (!b64) throw new Error('缺少图片数据');
+      const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const src = path.join(os.tmpdir(), `ps_rembg_in_${stamp}.png`);
+      const dst = path.join(os.tmpdir(), `ps_rembg_out_${stamp}.png`);
+      fs.writeFileSync(src, Buffer.from(b64, 'base64'));
+      try {
+        await runPythonAi(['rembg', src, dst]);
+        const outB64 = fs.readFileSync(dst).toString('base64');
+        return { ok: true, dataUrl: 'data:image/png;base64,' + outB64 };
+      } finally {
+        try { fs.unlinkSync(src); } catch {}
+        try { fs.unlinkSync(dst); } catch {}
+      }
+    });
 
     // IPC：多素材库（Obsidian 模式）
     ipcMain.handle('vault:list', () => registry.list());
@@ -372,8 +662,27 @@ if (!gotLock && !process.env.PHOTO_STUDIO_TEST) {
           const p = first.image ? files[0] : (rt.store.hasPreview(first.hash) ? rt.store.previewFile(first.hash) : iconPath);
           if (fs.existsSync(p)) iconPath = p;
         }
-        const icon = nativeImage.createFromPath(iconPath).resize({ width: 64, height: 64 });
+        let icon = nativeImage.createFromPath(iconPath);
+        if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'icon.png'));
+        icon = icon.resize({ width: 64, height: 64 });
         e.sender.startDrag({ files, file: files[0], icon });
+      } catch {}
+    });
+    ipcMain.on('fs:startDragFile', (e, payload = {}) => {
+      try {
+        let file = payload.localPath && fs.existsSync(payload.localPath) ? payload.localPath : '';
+        if (!file && payload.dataUrl && String(payload.dataUrl).startsWith('data:image/')) {
+          const b64 = String(payload.dataUrl).replace(/^data:image\/\w+;base64,/, '');
+          const safeName = String(payload.name || `画布图片_${Date.now()}.png`).replace(/[\\/:*?"<>|]/g, '_');
+          const fname = /\.(png|jpe?g|webp)$/i.test(safeName) ? safeName : safeName + '.png';
+          file = path.join(os.tmpdir(), fname);
+          fs.writeFileSync(file, Buffer.from(b64, 'base64'));
+        }
+        if (!file || !fs.existsSync(file)) return;
+        let icon = nativeImage.createFromPath(file);
+        if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'icon.png'));
+        icon = icon.resize({ width: 64, height: 64 });
+        e.sender.startDrag({ files: [file], file, icon });
       } catch {}
     });
     ipcMain.on('ui:theme', (e, theme) => {
@@ -420,12 +729,118 @@ if (!gotLock && !process.env.PHOTO_STUDIO_TEST) {
       return win ? win.getBounds() : null;
     });
 
-    createWindow();
+    const overlays = overlayApi = registerOverlayWindows({
+      registry, getVaultRuntime, rescanRuntime, notifyVaultWindows, windowVault, createWindow, saveDataUrlToVault,
+      baseDir: __dirname
+    });
+    const createShelfWindow = overlays.createShelfWindow;
+    const registerScreenshotShortcut = overlays.registerScreenshotShortcut;
+    const getShelfWin = overlays.getShelfWin;
+    const getCaptureWin = overlays.getCaptureWin;
+
+    // ---------- v2.3：情绪画布 AI 改图执行器（Antigravity ACP / Codex CLI） ----------
+    function getActiveVaultIdForAgent() {
+      const focused = BrowserWindow.getFocusedWindow();
+      if (focused && windowVault.has(focused.webContents.id)) return windowVault.get(focused.webContents.id);
+      return registry.state.lastId || registry.list()[0]?.id || '';
+    }
+    agentManager = new CanvasAgentManager({
+      userDataDir: app.getPath('userData'),
+      safeStorage,
+      getVaultId: getActiveVaultIdForAgent,
+      getOutputDir: () => {
+        const vid = getActiveVaultIdForAgent();
+        if (vid) {
+          try { return path.join(getVaultRuntime(vid).store.dataDir, 'ai-outputs'); } catch {}
+        }
+        return path.join(app.getPath('userData'), 'ai-outputs');
+      }
+    });
+    const broadcastAgent = (channel, payload) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win !== shelfWin && win !== captureWin && !win.isDestroyed()) {
+          win.webContents.send(channel, payload);
+        }
+      }
+    };
+    agentManager.on('change', () => broadcastAgent('agent:state', agentManager.view()));
+    agentManager.on('generated', imgs => broadcastAgent('agent:generated', imgs));
+
+    ipcMain.handle('agent:view', () => agentManager.view());
+    ipcMain.handle('agent:connect', async () => { await agentManager.connect(); return agentManager.view(); });
+    ipcMain.handle('agent:disconnect', () => { agentManager.disconnect(); return agentManager.view(); });
+    ipcMain.handle('agent:configure', async (_, key, value, opts) => { await agentManager.configure(key, value, opts); return agentManager.view(); });
+    ipcMain.handle('agent:newSession', () => { agentManager.newSession(); return agentManager.view(); });
+    ipcMain.handle('agent:selectSession', (_, id) => { agentManager.selectSession(id); return agentManager.view(); });
+    ipcMain.handle('agent:removeSession', (_, id) => { agentManager.removeSession(id); return agentManager.view(); });
+    ipcMain.handle('agent:stop', async () => { await agentManager.stop(); return agentManager.view(); });
+    ipcMain.handle('agent:answer', (_, id, result) => { agentManager.answer(id, result); return agentManager.view(); });
+    ipcMain.handle('agent:pickCli', async (e, which) => {
+      const win = BrowserWindow.fromWebContents(e.sender);
+      const res = await dialog.showOpenDialog(win, {
+        title: which === 'antigravity' ? '选择 Antigravity CLI (agy.exe)' : '选择 Codex CLI (codex.exe)',
+        filters: [{ name: '可执行文件', extensions: ['exe'] }],
+        properties: ['openFile']
+      });
+      if (res.canceled || !res.filePaths[0]) return null;
+      await agentManager.configure(which === 'antigravity' ? 'agyPath' : 'codexPath', res.filePaths[0]);
+      return agentManager.view();
+    });
+    ipcMain.handle('agent:send', async (_, payload) => {
+      const vid = payload?.vaultId || getActiveVaultIdForAgent();
+      const rt = vid ? getVaultRuntime(vid) : null;
+      const resolvedLayers = (payload?.layers || []).map(l => {
+        if (l.localPath && fs.existsSync(l.localPath)) return { ...l, absPath: l.localPath };
+        if (l.assetId && rt) {
+          const rec = rt.records.find(r => r.id === l.assetId);
+          const src = rec?.image ? inside(rt.vault.root, l.assetId) : (rec && rt.store.hasPreview(rec.hash) ? rt.store.previewFile(rec.hash) : '');
+          if (src && fs.existsSync(src)) return { ...l, absPath: src };
+        }
+        return l;
+      });
+      return agentManager.send({
+        text: payload?.text || '',
+        layers: resolvedLayers,
+        annotatedDataUrl: payload?.annotatedDataUrl || ''
+      });
+    });
+    ipcMain.handle('agent:saveOutputToVault', (_, vaultId, localPath, folder = '') => {
+      if (!localPath || !fs.existsSync(localPath)) throw new Error('生成图文件不存在');
+      const vid = vaultId || getActiveVaultIdForAgent();
+      const rt = getVaultRuntime(vid);
+      const imported = rt.store.importFiles([localPath], folder || '');
+      if (!imported.length) throw new Error('存入素材库失败');
+      rescanRuntime(rt);
+      notifyVaultWindows(vid);
+      return { ok: true, id: imported[0], name: path.basename(imported[0]), vaultName: rt.vault.name };
+    });
+
+    registerDocStudioIpc(ipcMain, {
+      getVaultRuntime,
+      rescanRuntime,
+      notifyVaultWindows,
+      preloadPath: path.join(__dirname, 'preload.js')
+    });
+
+    const mainWin = createWindow();
+    mainWin.on('closed', () => {
+      const remainingMain = BrowserWindow.getAllWindows().filter(w => w !== getShelfWin() && w !== getCaptureWin());
+      if (remainingMain.length === 0) {
+        overlays.destroyAll();
+      }
+    });
+    if (!process.env.PHOTO_STUDIO_TEST) createShelfWindow();
+    registerScreenshotShortcut();
   });
 
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); });
   app.on('window-all-closed', () => {
-    mcpServer?.close();
-    for (const rt of vaultCache.values()) { rt.stopWatch?.(); rt.stopIndex?.(); }
+    globalShortcut.unregisterAll();
+    try { dropBridgeProc?.kill(); dropBridgeProc = null; } catch {}
+    try { agentManager?.dispose(); } catch {}
+    try { mcpServer?.close(); } catch {}
+    for (const rt of vaultCache.values()) { try { rt.stopWatch?.(); rt.stopIndex?.(); } catch {} }
     app.quit();
+    setTimeout(() => app.exit(0), 500);
   });
 }
